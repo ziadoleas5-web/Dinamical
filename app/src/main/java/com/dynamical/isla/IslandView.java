@@ -75,6 +75,8 @@ public class IslandView extends View {
     boolean edit, landscape;
     long bounceAt, unlockAt, lastTap;
     int winX, winY, winW, winH;
+    final int[] loc = new int[2];
+    Runnable pendingTap;
 
     final Paint bg = new Paint(Paint.ANTI_ALIAS_FLAG), border = new Paint(Paint.ANTI_ALIAS_FLAG),
             dash = new Paint(Paint.ANTI_ALIAS_FLAG), fill = new Paint(Paint.ANTI_ALIAS_FLAG),
@@ -126,14 +128,16 @@ public class IslandView extends View {
 
     boolean alarmOn() { return Hub.alarm != null && p.fAlarm; }
 
+    boolean screenRec() { return Hub.live != null && "screen".equals(Hub.live.kind); }
+
     boolean recOn() {
-        return p.fRec && (Hub.recStart > 0 || (Hub.live != null && "rec".equals(Hub.live.kind)));
+        return p.fRec && (Hub.recStart > 0 || (Hub.live != null && ("rec".equals(Hub.live.kind) || "screen".equals(Hub.live.kind))));
     }
 
     boolean liveOn() {
         Hub.Live l = Hub.live;
         if (l != null && l.expire > 0 && System.currentTimeMillis() > l.expire) { Hub.live = null; return false; }
-        return l != null && p.fLive && !"rec".equals(l.kind);
+        return l != null && p.fLive && !"rec".equals(l.kind) && !"screen".equals(l.kind);
     }
 
     String primary() {
@@ -143,6 +147,7 @@ public class IslandView extends View {
         if (liveOn()) return "live";
         if (Hub.timer != null && p.fTimer) return "timer";
         if (Hub.music != null && p.fMusic) return "music";
+        if (Hub.appAudio != null && p.fMusic) return "app";
         return null;
     }
 
@@ -164,10 +169,11 @@ public class IslandView extends View {
         switch (pr) {
             case "call": return "cc";
             case "lock": return "lk";
-            case "rec": return "rc";
+            case "rec": return screenRec() ? "sc" : "rc";
             case "live": return "nav".equals(Hub.live.kind) ? "nav" : "clock".equals(Hub.live.kind) ? "sw" : "lv";
             case "timer": return "tc";
             case "music": return "mc";
+            case "app": return "aa";
         }
         return "idle";
     }
@@ -178,7 +184,7 @@ public class IslandView extends View {
             case "disc": return Hub.music != null && p.fMusic ? "disc" : null;
             case "call": return showCall() && !Hub.call.ringing ? "ca" : null;
             case "timer": return Hub.timer != null && p.fTimer ? "tx" : null;
-            case "rec": return recOn() ? "rx" : null;
+            case "rec": return recOn() ? (screenRec() ? "scx" : "rx") : null;
             case "live":
                 if (!liveOn()) return null;
                 return "nav".equals(Hub.live.kind) ? "navx" : "clock".equals(Hub.live.kind) ? "swx" : "lvx";
@@ -189,10 +195,11 @@ public class IslandView extends View {
     void compute() {
         secondary = null;
         big = true;
+        if (landscape) { big = false; key = ringing() ? "landCall" : "land"; return; }
         if (face == 1) { key = "face"; return; }
         if (face == 2) { key = "faceok"; return; }
         if (trans != null) {
-            if ("torch".equals(trans) || "wallet".equals(trans)) { key = "t:" + trans; return; }
+            if ("torch".equals(trans) || "wallet".equals(trans) || "buds".equals(trans) || "bt".equals(trans) || "recSaved".equals(trans)) { key = "t:" + trans; return; }
             big = false; key = "t:" + trans; return;
         }
         if (ringing()) { key = "cr"; return; }
@@ -220,23 +227,31 @@ public class IslandView extends View {
         float SW = screenW(), full = SW - 14 * dp;
         if (!big) {
             if ("idle".equals(key)) return new float[]{W(), H(), H() / 2};
+            if ("land".equals(key)) return new float[]{H(), W(), H() / 2};
+            if ("landCall".equals(key)) return new float[]{156 * dp, 50 * dp, 25 * dp};
+            // música y apps con sonido: con el tamaño que tú diseñaste
+            if ("mc".equals(key) || "aa".equals(key)) return new float[]{W(), H(), H() / 2};
             sideW = sides();
             float w = Math.min(SW - 12 * dp, W() + 2 * (sideW + pad()));
             return new float[]{w, H(), H() / 2};
         }
         switch (key) {
             case "face": case "faceok": return new float[]{124 * dp, Math.max(124 * dp, head() + 92 * dp), 38 * dp};
-            case "t:torch": return new float[]{150 * dp, head() + 140 * dp, 40 * dp};
+            case "t:torch": return new float[]{176 * dp, head() + 190 * dp, 46 * dp};
             case "disc": return new float[]{190 * dp, 190 * dp, 95 * dp};
             case "mx": return new float[]{full, head() + 130 * dp, 44 * dp};
-            case "cr": case "ca": return new float[]{full, head() + 62 * dp, 40 * dp};
+            case "cr": return new float[]{full, head() + 62 * dp, 40 * dp};
+            case "ca": return new float[]{full, head() + 112 * dp, 40 * dp};
             case "alx": return new float[]{full, head() + 66 * dp, 40 * dp};
             case "tx": case "swx": return new float[]{full, head() + 58 * dp, 40 * dp};
-            case "rx": return new float[]{full, head() + (recButtons() ? 108 : 58) * dp, 40 * dp};
+            case "rx": return new float[]{full, head() + 60 * dp, 40 * dp};
             case "navx": case "lvx": return new float[]{full, head() + 84 * dp, 40 * dp};
-            case "np": return new float[]{full, head() + 52 * dp, 38 * dp};
+            case "np": return new float[]{full, head() + 62 * dp, 40 * dp};
             case "nf": return new float[]{full, head() + notiFullH(full), 38 * dp};
             case "t:wallet": return new float[]{full, head() + 96 * dp, 40 * dp};
+            case "t:buds": case "t:bt": return new float[]{full, head() + 56 * dp, 40 * dp};
+            case "t:recSaved": return new float[]{full, head() + 104 * dp, 40 * dp};
+            case "scx": return new float[]{full, head() + 60 * dp, 40 * dp};
         }
         return new float[]{W(), H(), H() / 2};
     }
@@ -244,6 +259,13 @@ public class IslandView extends View {
     float pad() { return H() * 0.3f; }
 
     RectF rectFor(float w, float h) {
+        if ("land".equals(key) || "landCall".equals(key)) {
+            // en horizontal la cámara queda en un lado: pastilla vertical encima de ella
+            float SH = getResources().getDisplayMetrics().heightPixels;
+            int rot = svc.rotation();
+            float x = rot == android.view.Surface.ROTATION_270 ? screenW() - p.top * dp - w : p.top * dp;
+            return new RectF(x, SH / 2f - h / 2f, x + w, SH / 2f + h / 2f);
+        }
         float SW = screenW(), m = 6 * dp;
         float left = cxPx() - w / 2f;
         left = Math.max(m, Math.min(SW - m - w, left));
@@ -253,8 +275,13 @@ public class IslandView extends View {
 
     RectF bubbleRect(RectF r) {
         float s = r.height();
-        float left = Math.min(screenW() - s - 4 * dp, r.right + 6 * dp);
-        return new RectF(left, r.top, left + s, r.top + s);
+        float w = s;
+        if ("timer".equals(secondary)) {
+            txt.setTypeface(bold); txt.setTextSize(ts());
+            w = s * 0.32f + is() + 4 * dp + txt.measureText(timerShort()) + s * 0.32f;
+        }
+        float left = Math.min(screenW() - w - 4 * dp, r.right + 6 * dp);
+        return new RectF(left, r.top, left + w, r.top + s);
     }
 
     public void refresh() {
@@ -272,7 +299,7 @@ public class IslandView extends View {
         if (!Hub.unlocking) unlockAt = 0;
         float[] t = target();
         tw = t[0]; th = t[1]; trad = t[2];
-        if (aw <= 0) { aw = tw; ah = th; rad = trad; }
+        if (aw <= 0 || key.startsWith("land") || old.startsWith("land")) { aw = tw; ah = th; rad = trad; vw = 0; vh = 0; }
         animating = true;
         lastNs = 0;
         fitWindow(true);
@@ -318,11 +345,12 @@ public class IslandView extends View {
 
     public void showNoti(Hub.Noti n) {
         if (p == null || !p.active || !p.fNoti || ringing() || alarmOn()) return;
+        if (n.pkg.equals(Hub.fgPkg)) return; // ya estás en esa app: no molestar
         noti = n;
         notiFull = false;
         expanded = null;
         removeCallbacks(notiEnd);
-        postDelayed(notiEnd, 5000);
+        postDelayed(notiEnd, 4500);
         refresh();
     }
 
@@ -364,13 +392,24 @@ public class IslandView extends View {
         switch (what) {
             case "music": {
                 Hub.Music m = new Hub.Music();
-                m.title = "Canción de prueba"; m.artist = "Dynamical"; m.playing = true;
+                m.title = "Canción de prueba"; m.artist = "Dynamical"; m.playing = true; m.musicApp = true;
                 m.duration = 203000; m.updateTime = SystemClock.elapsedRealtime();
                 Hub.music = m;
                 peek("music", 5000);
                 break;
             }
-            case "pause": if (Hub.music == null) demo("music"); else act("pp"); break;
+            case "pause":
+                if (Hub.music != null) act("pp");
+                else if (Hub.appAudio != null) { Hub.appAudio.playing = !Hub.appAudio.playing; refresh(); }
+                else demo("music");
+                break;
+            case "app": {
+                Hub.AppAudio a = new Hub.AppAudio();
+                a.pkg = "com.android.chrome"; a.playing = true;
+                Hub.appAudio = a;
+                refresh();
+                break;
+            }
             case "wa": {
                 Hub.Music m = new Hub.Music();
                 m.title = "Mamá"; m.artist = "Audio de WhatsApp"; m.playing = true; m.whatsapp = true;
@@ -397,9 +436,16 @@ public class IslandView extends View {
             case "charge": flash("carga", null, 2800); break;
             case "batlow": flash("batlow", null, 19, true, 3500); break;
             case "torch": flash("torch", null, 2400); break;
+            case "timer10": {
+                Hub.Timer t = new Hub.Timer();
+                t.key = "demo"; t.end = now + 10500; t.total = 10500;
+                Hub.timer = t;
+                peek("timer", 4000);
+                break;
+            }
             case "timer": {
                 Hub.Timer t = new Hub.Timer();
-                t.key = "demo"; t.end = now + 10500;
+                t.key = "demo"; t.end = now + 12 * 60_000; t.total = 12 * 60_000;
                 Hub.timer = t;
                 peek("timer", 5000);
                 break;
@@ -436,6 +482,14 @@ public class IslandView extends View {
                 peek("live", 5000);
                 break;
             }
+            case "screen": {
+                Hub.Live l = new Hub.Live();
+                l.kind = "screen"; l.key = "demo"; l.pkg = "com.miui.screenrecorder"; l.title = "Grabación de pantalla";
+                l.hasChrono = true; l.chrono = now; l.a1t = "Detener";
+                Hub.live = l;
+                peek("rec", 5000);
+                break;
+            }
             case "rec": {
                 Hub.Live l = new Hub.Live();
                 l.kind = "rec"; l.key = "demo"; l.pkg = "com.android.soundrecorder"; l.title = "Grabando";
@@ -443,7 +497,7 @@ public class IslandView extends View {
                 Hub.live = l;
                 Hub.recStart = now;
                 peek("rec", 5000);
-                postDelayed(() -> { Hub.live = null; Hub.recStart = 0; Hub.lastRecPkg = "com.android.soundrecorder"; flash("recSaved", null, 4000); }, 12000);
+                postDelayed(() -> { if (Hub.live != null && "demo".equals(Hub.live.key) && "rec".equals(Hub.live.kind)) { Hub.lastRecKind = "rec"; Hub.lastRecDur = 12000; Hub.live = null; Hub.recStart = 0; Hub.lastRecPkg = "com.android.soundrecorder"; flash("recSaved", null, 6000); } }, 12000);
                 break;
             }
             case "alarm": {
@@ -477,7 +531,7 @@ public class IslandView extends View {
             }
             case "clear":
                 Hub.music = null; Hub.call = null; Hub.timer = null; Hub.live = null; Hub.alarm = null;
-                Hub.recStart = 0; expanded = null; noti = null; trans = null; face = 0;
+                Hub.recStart = 0; Hub.appAudio = null; expanded = null; noti = null; trans = null; face = 0;
                 refresh();
                 break;
         }
@@ -559,6 +613,53 @@ public class IslandView extends View {
                     if (al != null) send(al.a2);
                     Hub.alarm = null;
                     break;
+                case "out": {
+                    Intent i = new Intent("com.android.settings.panel.action.MEDIA_OUTPUT");
+                    if (m != null && m.ctl != null) i.putExtra("com.android.settings.panel.extra.PACKAGE_NAME", m.ctl.getPackageName());
+                    i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    try { getContext().startActivity(i); }
+                    catch (Exception e) {
+                        Intent b = new Intent(android.provider.Settings.ACTION_BLUETOOTH_SETTINGS);
+                        b.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                        getContext().startActivity(b);
+                    }
+                    break;
+                }
+                case "spk": {
+                    android.media.AudioManager am = (android.media.AudioManager) getContext().getSystemService(Context.AUDIO_SERVICE);
+                    am.setSpeakerphoneOn(!am.isSpeakerphoneOn());
+                    break;
+                }
+                case "mute": {
+                    android.media.AudioManager am = (android.media.AudioManager) getContext().getSystemService(Context.AUDIO_SERVICE);
+                    am.setMicrophoneMute(!am.isMicrophoneMute());
+                    break;
+                }
+                case "recStop": {
+                    Hub.Live l = Hub.live;
+                    if (l != null) {
+                        if (has(l.a2t, "deten", "stop", "parar", "finaliz", "guardar", "listo")) send(l.a2);
+                        else if (has(l.a1t, "deten", "stop", "parar", "finaliz", "guardar", "listo")) send(l.a1);
+                        else if (l.a2 != null) send(l.a2);
+                        else send(l.a1);
+                        if ("demo".equals(l.key)) {
+                            Hub.lastRecKind = l.kind; Hub.lastRecPkg = l.pkg;
+                            Hub.lastRecDur = System.currentTimeMillis() - (l.hasChrono ? l.chrono : Hub.recStart);
+                            Hub.live = null; Hub.recStart = 0;
+                            expanded = null;
+                            post(() -> flash("recSaved", null, 6000));
+                        }
+                    }
+                    break;
+                }
+                case "recView":
+                    if ("screen".equals(Hub.lastRecKind)) { launch("com.miui.gallery"); }
+                    else launch(Hub.lastRecPkg);
+                    trans = null;
+                    break;
+                case "recClose":
+                    trans = null;
+                    break;
                 case "nOpen":
                     if (noti != null) send(noti.open);
                     noti = null; notiFull = false;
@@ -583,7 +684,10 @@ public class IslandView extends View {
     void openApp() {
         Context c = getContext();
         try {
-            if (key.startsWith("m") || "disc".equals(key)) {
+            if ("aa".equals(key)) {
+                Hub.AppAudio a = Hub.appAudio;
+                if (a != null) launch(a.pkg);
+            } else if (key.startsWith("m") || "disc".equals(key)) {
                 Hub.Music m = Hub.music;
                 if (m != null && m.ctl != null && m.ctl.getSessionActivity() != null) { send(m.ctl.getSessionActivity()); }
                 else if (m != null) launch(m.ctl != null ? m.ctl.getPackageName() : m.pkg);
@@ -665,17 +769,29 @@ public class IslandView extends View {
     }
 
     void tap(float x, float y) {
-        long now = SystemClock.uptimeMillis();
-        boolean dbl = now - lastTap < 330;
-        lastTap = dbl ? 0 : now;
-
         for (Btn b : btns) {
             RectF hit = new RectF(b.r);
             hit.inset(-6 * dp, -6 * dp);
-            if (hit.contains(x, y)) { act(b.id); return; }
+            if (hit.contains(x, y)) { cancelPending(); act(b.id); return; }
         }
-        if (dbl && !"idle".equals(key) && !"lk".equals(key)) { openApp(); return; }
+        if ("land".equals(key)) return;
+        if ("landCall".equals(key)) return;
+        if (pendingTap != null) {
+            // segundo toque rápido: abrir la app
+            cancelPending();
+            if (!"idle".equals(key) && !"lk".equals(key)) openApp();
+            return;
+        }
+        pendingTap = () -> { pendingTap = null; singleTap(x, y); };
+        postDelayed(pendingTap, 230);
+    }
 
+    void cancelPending() {
+        if (pendingTap != null) { removeCallbacks(pendingTap); pendingTap = null; }
+    }
+
+    void singleTap(float x, float y) {
+        long now = SystemClock.uptimeMillis();
         if (secondary != null && bubbleRect(rectFor(aw, ah)).contains(x, y)) {
             expanded = ("lk".equals(key) && "music".equals(secondary)) ? "disc" : secondary;
             autoOpen = false;
@@ -683,16 +799,16 @@ public class IslandView extends View {
             refresh();
             return;
         }
-        if ("recSaved".equals(trans)) { launch(Hub.lastRecPkg); trans = null; refresh(); return; }
+        if ("recSaved".equals(trans)) { trans = null; refresh(); return; }
         if (trans != null || face != 0) return;
         if ("np".equals(key)) { notiFull = true; removeCallbacks(notiEnd); haptic(); refresh(); return; }
         if (big) {
-            if (autoOpen) { autoOpen = false; removeCallbacks(autoClose); return; } // tocarlo lo deja abierto
-            if (!ringing() && !alarmOn()) collapse();
+            // un toque en grande = cerrar
+            if (!ringing() && !alarmOn()) { removeCallbacks(autoClose); collapse(); }
             return;
         }
         String pr = primary();
-        if (pr != null && !"lock".equals(pr)) {
+        if (pr != null && !"lock".equals(pr) && !"app".equals(pr)) {
             expanded = pr;
             autoOpen = false;
             haptic();
@@ -729,12 +845,13 @@ public class IslandView extends View {
             if (Math.abs(tw - aw) < 0.5f && Math.abs(th - ah) < 0.5f && Math.abs(vw) < 8 && Math.abs(vh) < 8) {
                 aw = tw; ah = th; vw = 0; vh = 0; rad = trad;
                 animating = false;
-                fitWindow(false);
+                post(() -> { if (!animating) fitWindow(false); });
             }
         }
 
         c.save();
-        c.translate(-winX, -winY);
+        getLocationOnScreen(loc);
+        c.translate(-loc[0], -loc[1]);
         RectF r = rectFor(aw, ah);
 
         float bt = (now - bounceAt) / 350f;
@@ -760,7 +877,9 @@ public class IslandView extends View {
 
         float alpha = Math.max(0, Math.min(1, (now - keyAt - 110) / 240f));
         btns.clear();
-        if (!"idle".equals(key) && alpha > 0) {
+        boolean empty = "idle".equals(key) || "land".equals(key);
+        if ("landCall".equals(key)) drawLandCall(c, r);
+        if (!empty && !"landCall".equals(key) && alpha > 0) {
             c.save();
             Path clip = new Path();
             clip.addRoundRect(r, rr, rr, Path.Direction.CW);
@@ -774,10 +893,16 @@ public class IslandView extends View {
 
         if (secondary != null && !animating) {
             RectF b = bubbleRect(r);
-            c.drawOval(b, bg);
+            c.drawRoundRect(b, b.height() / 2, b.height() / 2, bg);
             float is = b.height() * 0.66f;
             switch (secondary) {
-                case "timer": Icons.timer(c, b.centerX(), b.centerY(), is, ORANGE); break;
+                case "timer": {
+                    float ii = is();
+                    Icons.timerRing(c, b.left + b.height() * 0.32f + ii / 2, b.centerY(), ii, ORANGE, timerFrac());
+                    txt.setTypeface(bold); txt.setTextSize(ts());
+                    right(c, timerShort(), b.right - b.height() * 0.32f, b.centerY(), ORANGE);
+                    break;
+                }
                 case "rec": Icons.mic(c, b.centerX(), b.centerY(), is, RED); break;
                 case "live": appIcon(c, b.centerX(), b.centerY(), is, Hub.live == null ? null : Hub.live.pkg); break;
                 default: disc(c, b.centerX(), b.centerY(), is, now); break;
@@ -785,7 +910,7 @@ public class IslandView extends View {
         }
         c.restore();
 
-        if (animating || !"idle".equals(key) || alpha < 1 || (bt >= 0 && bt < 1) || secondary != null)
+        if (animating || !empty || alpha < 1 || (bt >= 0 && bt < 1) || secondary != null)
             postInvalidateOnAnimation();
     }
 
@@ -869,7 +994,7 @@ public class IslandView extends View {
             case "t:carga": {
                 int pct = battery();
                 int col = pct <= 20 ? RED : GREEN;
-                return new Part[][]{{icon(s, (c, x, y, z, n) -> Icons.bolt(c, x, y, z, col)), gap(5), text("Cargando", WHITE)},
+                return new Part[][]{{text("Recargando", WHITE)},
                         {text(pct + "%", col), gap(5), batteryPart(pct, col)}};
             }
             case "t:batlow": {
@@ -891,29 +1016,33 @@ public class IslandView extends View {
             case "t:torchOff": return new Part[][]{{icon(s, (c, x, y, z, n) -> Icons.torch(c, x, y, z, GRAY))}, {text("Apagada", GRAY)}};
             case "mc": {
                 if (m == null) break;
-                Part l = m.whatsapp ? icon(s, (c, x, y, z, n) -> appIcon(c, x, y, z, m.pkg))
-                        : icon(s, (c, x, y, z, n) -> disc(c, x, y, z, n));
+                Part l = m.musicApp ? icon(s, (c, x, y, z, n) -> disc(c, x, y, z, n))
+                        : icon(s, (c, x, y, z, n) -> appIcon(c, x, y, z, m.pkg));
                 return new Part[][]{{l}, {wave(m.whatsapp ? GREEN : p.bar, m.playing, 7)}};
             }
-            case "tc": return new Part[][]{{icon(s, (c, x, y, z, n) -> Icons.timer(c, x, y, z, ORANGE))},
-                    {liveText(() -> Hub.timer == null ? "" : fmt(Hub.timer.remaining() + 999), "00:00", ORANGE)}};
+            case "aa": {
+                Hub.AppAudio a = Hub.appAudio;
+                if (a == null) break;
+                return new Part[][]{{icon(s, (c, x, y, z, n) -> appIcon(c, x, y, z, a.pkg))}, {wave(p.bar, a.playing, 7)}};
+            }
+            case "tc": return new Part[][]{{icon(s, (c, x, y, z, n) -> Icons.timerRing(c, x, y, z, ORANGE, timerFrac()))},
+                    {liveText(this::timerShort, "00:00", ORANGE)}};
             case "cc": return new Part[][]{{icon(s * 0.9f, (c, x, y, z, n) -> Icons.phone(c, x, y, z, GREEN)), gap(4),
                     liveText(() -> Hub.call == null ? "" : fmt(System.currentTimeMillis() - Hub.call.start), "00:00", GREEN)},
                     {wave(GREEN, true, 7)}};
             case "lk": return new Part[][]{{icon(s, (c, x, y, z, n) -> Icons.lock(c, x, y, z, unlockAt == 0 ? 0 : Math.min(1, (n - unlockAt) / 300f)))}, {}};
-            case "rc": return new Part[][]{{icon(s, (c, x, y, z, n) -> Icons.mic(c, x, y, z, RED)), gap(4),
-                    liveText(this::recTime, "00:00", RED)}, {wave(RED, true, 7)}};
+            case "rc": return new Part[][]{{wave(RED, true, 9)}, {liveText(this::recTime, "00:00", RED)}};
+            case "sc": return new Part[][]{{icon(s, (c, x, y, z, n) -> Icons.recDot(c, x, y, z))}, {liveText(this::recTime, "00:00", RED)}};
             case "nav": {
                 Hub.Live l = Hub.live;
                 if (l == null) break;
-                return new Part[][]{{icon(s, (c, x, y, z, n) -> appIcon(c, x, y, z, l.pkg))},
-                        {icon(s, (c, x, y, z, n) -> navArrow(c, x, y, z, l)), gap(4), text(l.title, WHITE)}};
+                return new Part[][]{{icon(s, (c, x, y, z, n) -> navArrow(c, x, y, z, l))}, {text(l.title, BLUE)}};
             }
             case "sw": {
                 Hub.Live l = Hub.live;
                 if (l == null) break;
-                return new Part[][]{{icon(s, (c, x, y, z, n) -> Icons.stopwatch(c, x, y, z, ORANGE, (n % 60000) * 0.006f))},
-                        {liveText(l::clock, "00:00:0", ORANGE)}};
+                return new Part[][]{{icon(s, (c, x, y, z, n) -> Icons.stopwatch(c, x, y, z, YELLOW, (n % 60000) * 0.006f))},
+                        {liveText(l::clock, "00:00:0", YELLOW)}};
             }
             case "lv": {
                 Hub.Live l = Hub.live;
@@ -983,6 +1112,10 @@ public class IslandView extends View {
         RectF a = area(r);
         switch (key) {
             case "mx": drawMusic(c, a, now); break;
+            case "t:buds": drawBuds(c, a); break;
+            case "t:bt": drawBtStrip(c, a); break;
+            case "t:recSaved": drawRecSaved(c, a); break;
+            case "scx": drawScreenRec(c, a); break;
             case "disc": drawDisc(c, r, now); break;
             case "cr": drawCall(c, a, true); break;
             case "ca": drawCall(c, a, false); break;
@@ -1034,7 +1167,9 @@ public class IslandView extends View {
         Icons.prev(c, cx - 80 * dp, cy, 26 * dp);
         if (m.playing) Icons.pause(c, cx, cy, 34 * dp, WHITE); else Icons.play(c, cx, cy, 34 * dp, WHITE);
         Icons.next(c, cx + 80 * dp, cy, 26 * dp);
+        Icons.output(c, R - 10 * dp, cy, 22 * dp, 0xFFAEAEB2);
         float b = 26 * dp;
+        btns.add(new Btn(new RectF(R - 32 * dp, cy - b, R + 12 * dp, cy + b), "out"));
         btns.add(new Btn(new RectF(cx - 80 * dp - b, cy - b, cx - 80 * dp + b, cy + b), "prev"));
         btns.add(new Btn(new RectF(cx - b, cy - b, cx + b, cy + b), "pp"));
         btns.add(new Btn(new RectF(cx + 80 * dp - b, cy - b, cx + 80 * dp + b, cy + b), "next"));
@@ -1065,27 +1200,45 @@ public class IslandView extends View {
     void drawCall(Canvas c, RectF a, boolean ringing) {
         Hub.Call call = Hub.call;
         if (call == null) return;
-        float cy = a.centerY(), rr = 26 * dp;
-        RectF av = new RectF(a.left, cy - 27 * dp, a.left + 54 * dp, cy + 27 * dp);
+        boolean wa = call.pkg.contains("whatsapp");
+        float rr = 26 * dp;
+        float cy = ringing ? a.centerY() : a.top + 24 * dp;
+        float half = (ringing ? 27 : 22) * dp;
+        RectF av = new RectF(a.left, cy - half, a.left + 2 * half, cy + half);
         if (call.avatar != null) circleBitmap(c, av, call.avatar);
         else initial(c, av, call.who);
-        float right = a.right;
+        if (!call.pkg.isEmpty() && !"demo".equals(call.pkg) && !call.pkg.contains("dialer") && !call.pkg.contains("incallui") && !call.pkg.contains("telecom"))
+            appIcon(c, av.right - 6 * dp, av.bottom - 6 * dp, 18 * dp, call.pkg);
+        float tx = av.right + 12 * dp;
         if (ringing) {
-            float gx = right - rr;
+            float gx = a.right - rr;
             circleBtn(c, gx, cy, rr, GREEN, "si");
             Icons.phone(c, gx, cy, 24 * dp, WHITE);
-            right = gx - rr - 12 * dp;
+            float hx = gx - 2 * rr - 12 * dp;
+            circleBtn(c, hx, cy, rr, RED, "no");
+            Icons.hang(c, hx, cy, 24 * dp);
+            float avail = hx - rr - 8 * dp - tx;
+            txt.setTypeface(regular); txt.setTextSize(12.5f * dp);
+            left(c, ell(wa ? "WhatsApp" : "Móvil", avail), tx, cy - 10 * dp, GRAY);
+            txt.setTypeface(bold); txt.setTextSize(19 * dp);
+            left(c, ell(call.who, avail), tx, cy + 12 * dp, WHITE);
+            return;
         }
-        float hx = right - rr;
-        circleBtn(c, hx, cy, rr, RED, "no");
-        Icons.hang(c, hx, cy, 24 * dp);
-        float tx = a.left + 66 * dp, avail = hx - rr - 8 * dp - tx;
-        boolean wa = call.pkg.contains("whatsapp");
+        txt.setTypeface(bold); txt.setTextSize(16 * dp);
+        left(c, ell(call.who, a.right - tx), tx, cy - 9 * dp, WHITE);
         txt.setTypeface(regular); txt.setTextSize(12.5f * dp);
-        String lab = ringing ? (wa ? "Llamada de WhatsApp" : "Llamada") : fmt(System.currentTimeMillis() - call.start);
-        left(c, ell(lab, avail), tx, cy - 10 * dp, wa || !ringing ? GREEN : GRAY);
-        txt.setTypeface(bold); txt.setTextSize(19 * dp);
-        left(c, ell(call.who, avail), tx, cy + 12 * dp, WHITE);
+        left(c, (wa ? "WhatsApp · " : "") + fmt(System.currentTimeMillis() - call.start), tx, cy + 11 * dp, GREEN);
+        android.media.AudioManager am = (android.media.AudioManager) getContext().getSystemService(Context.AUDIO_SERVICE);
+        boolean spk = am != null && am.isSpeakerphoneOn(), mute = am != null && am.isMicrophoneMute();
+        float by = a.bottom - 26 * dp, br = 25 * dp, gapX = (a.width() - 2 * br) / 2;
+        float x1 = a.left + br, x2 = x1 + gapX, x3 = x2 + gapX;
+        circleBtn(c, x1, by, br, spk ? WHITE : 0xFF3A3A3C, "spk");
+        Icons.speaker(c, x1, by, 22 * dp, spk ? 0xFF000000 : WHITE);
+        circleBtn(c, x2, by, br, mute ? WHITE : 0xFF3A3A3C, "mute");
+        Icons.mic(c, x2, by, 22 * dp, mute ? RED : WHITE);
+        if (mute) { border.setColor(RED); border.setStrokeWidth(2.2f * dp); c.drawLine(x2 - 9 * dp, by - 9 * dp, x2 + 9 * dp, by + 9 * dp, border); }
+        circleBtn(c, x3, by, br, RED, "no");
+        Icons.x(c, x3, by, 20 * dp);
     }
 
     void drawAlarm(Canvas c, RectF a, long now) {
@@ -1125,49 +1278,118 @@ public class IslandView extends View {
         Hub.Live l = Hub.live;
         if (l == null) return;
         float cy = a.centerY(), rr = 23 * dp, L = a.left;
-        circleBtn(c, L + rr, cy, rr, 0xFF5A3A00, "l1");
+        circleBtn(c, L + rr, cy, rr, 0xFF3A3A3C, "l1");
         if ("Seguir".equals(l.a1t) || has(l.a1t, "inici", "start", "reanud", "segui", "contin"))
-            Icons.play(c, L + rr + 1 * dp, cy, 22 * dp, ORANGE);
-        else Icons.pause(c, L + rr, cy, 22 * dp, ORANGE);
-        float xx = L + rr * 3 + 8 * dp;
+            Icons.play(c, L + rr + 1 * dp, cy, 22 * dp, WHITE);
+        else Icons.pause(c, L + rr, cy, 22 * dp, WHITE);
+        float xx = L + rr * 3 + 10 * dp;
         circleBtn(c, xx, cy, rr, 0xFF3A3A3C, "l2");
-        Icons.stopwatch(c, xx, cy, 22 * dp, WHITE, (now % 60000) * 0.006f);
-        txt.setTypeface(bold); txt.setTextSize(14 * dp);
-        left(c, "Cronómetro", xx + rr + 12 * dp, cy, ORANGE);
-        txt.setTypeface(light); txt.setTextSize(36 * dp);
-        right(c, l.clock(), a.right, cy, ORANGE);
+        Icons.lap(c, xx, cy, 24 * dp, WHITE);
+        txt.setTypeface(bold); txt.setTextSize(40 * dp);
+        right(c, l.clock(), a.right, cy, YELLOW);
     }
 
-    boolean recButtons() {
-        Hub.Live l = Hub.live;
-        return l != null && "rec".equals(l.kind);
-    }
 
     void drawRec(Canvas c, RectF a, long now) {
-        float rr = 23 * dp, L = a.left;
-        float cy = a.top + 26 * dp;
-        Hub.Live l = Hub.live;
-        fill.setColor(0xFF4A1210);
-        c.drawCircle(L + rr, cy, rr, fill);
-        Icons.mic(c, L + rr, cy, 24 * dp, RED);
-        float x = L + rr * 2 + 12 * dp;
-        txt.setTypeface(bold); txt.setTextSize(14 * dp);
-        left(c, "Grabando", x, cy - 9 * dp, RED);
-        drawWave(c, x, cy + 11 * dp, 14 * dp, RED, true, 12, now);
-        txt.setTypeface(light); txt.setTextSize(36 * dp);
-        right(c, recTime(), a.right, cy, RED);
-        if (recButtons()) {
-            float by = a.top + 80 * dp, bx = a.left;
-            if (l.a1 != null) bx += pillLeft(c, bx, by, l.a1t.isEmpty() ? "Pausar" : l.a1t, 0xFF3A3A3C, WHITE, "l1") + 8 * dp;
-            if (l.a2 != null) bx += pillLeft(c, bx, by, l.a2t.isEmpty() ? "Detener" : l.a2t, 0xFF3A3A3C, WHITE, "l2") + 8 * dp;
-            pillLeft(c, bx, by, "Abrir grabadora", RED, WHITE, "lOpen");
-        }
+        float cy = a.centerY();
+        float stopX = a.right - 22 * dp;
+        Icons.stopBtn(c, stopX, cy, 40 * dp);
+        btns.add(new Btn(new RectF(stopX - 22 * dp, cy - 22 * dp, stopX + 22 * dp, cy + 22 * dp), "recStop"));
+        txt.setTypeface(bold); txt.setTextSize(18 * dp);
+        right(c, recTime(), stopX - 30 * dp, cy, RED);
+        float wl = a.left, wr = stopX - 92 * dp;
+        fill.setColor(0x88FF3B30);
+        for (float x = wl; x < wr; x += 5 * dp) c.drawCircle(x, cy, 1.1f * dp, fill);
+        drawWave(c, wl + (wr - wl) * 0.45f, cy, 26 * dp, RED, true, 9, now);
     }
 
     float pillLeft(Canvas c, float leftX, float cy, String label, int bgc, int fg, String id) {
         txt.setTypeface(bold); txt.setTextSize(13.5f * dp);
         float w = txt.measureText(label) + 28 * dp;
         return pill(c, leftX + w, cy, label, bgc, fg, id);
+    }
+
+    void drawBuds(Canvas c, RectF a) {
+        float cy = a.centerY();
+        Icons.buds(c, a.left + 20 * dp, cy, 38 * dp, WHITE);
+        int lvl = transNum;
+        float right = a.right;
+        if (lvl >= 0) {
+            int col = lvl <= 10 ? RED : GREEN;
+            float rr = 21 * dp;
+            ring(c, right - rr, cy, rr * 2, lvl, col);
+            txt.setTypeface(bold); txt.setTextSize(15 * dp);
+            txt.setTextAlign(Paint.Align.CENTER);
+            txt.setColor(col);
+            c.drawText(String.valueOf(lvl), right - rr, cy + 5 * dp, txt);
+            txt.setTextAlign(Paint.Align.LEFT);
+            right -= rr * 2 + 10 * dp;
+        }
+        float tx = a.left + 52 * dp;
+        txt.setTypeface(regular); txt.setTextSize(12.5f * dp);
+        left(c, "Conectados", tx, cy - 10 * dp, GRAY);
+        txt.setTypeface(bold); txt.setTextSize(17 * dp);
+        left(c, ell(transText, right - tx), tx, cy + 11 * dp, WHITE);
+    }
+
+    void drawBtStrip(Canvas c, RectF a) {
+        float cy = a.centerY();
+        Icons.bluetooth(c, a.left + 20 * dp, cy, 38 * dp, true);
+        float tx = a.left + 52 * dp;
+        txt.setTypeface(regular); txt.setTextSize(12.5f * dp);
+        left(c, "Conectado", tx, cy - 10 * dp, BLUE);
+        txt.setTypeface(bold); txt.setTextSize(17 * dp);
+        left(c, ell(transText, a.right - tx), tx, cy + 11 * dp, WHITE);
+    }
+
+    void drawScreenRec(Canvas c, RectF a) {
+        float cy = a.centerY();
+        float stopX = a.right - 22 * dp;
+        Icons.stopBtn(c, stopX, cy, 42 * dp);
+        btns.add(new Btn(new RectF(stopX - 22 * dp, cy - 22 * dp, stopX + 22 * dp, cy + 22 * dp), "recStop"));
+        Icons.recDot(c, a.left + 6 * dp, cy - 11 * dp, 26 * dp);
+        txt.setTypeface(bold); txt.setTextSize(16 * dp);
+        left(c, recTime(), a.left + 16 * dp, cy - 11 * dp, RED);
+        left(c, "Grabación de pantalla", a.left, cy + 11 * dp, WHITE);
+    }
+
+    void drawRecSaved(Canvas c, RectF a) {
+        boolean screen = "screen".equals(Hub.lastRecKind);
+        float y0 = a.top + 12 * dp;
+        Icons.recDot(c, a.left + 6 * dp, y0, 26 * dp);
+        txt.setTypeface(bold); txt.setTextSize(16 * dp);
+        left(c, fmt(Hub.lastRecDur), a.left + 16 * dp, y0, RED);
+        left(c, screen ? "Grabación guardada en Galería" : "Nota de voz guardada", a.left, y0 + 22 * dp, WHITE);
+        float by = a.bottom - 22 * dp, half = (a.width() - 10 * dp) / 2;
+        btnRect(c, new RectF(a.left, by - 20 * dp, a.left + half, by + 20 * dp), 0xFF3A3A3C, screen ? "Ver" : "Escuchar", WHITE, "recView");
+        btnRect(c, new RectF(a.right - half, by - 20 * dp, a.right, by + 20 * dp), 0xFF3A1210, "Cerrar", 0xFFFF453A, "recClose");
+    }
+
+    void drawLandCall(Canvas c, RectF r) {
+        Hub.Call call = Hub.call;
+        if (call == null) return;
+        float cy = r.centerY(), rr = 19 * dp;
+        RectF av = new RectF(r.left + 6 * dp, cy - 19 * dp, r.left + 44 * dp, cy + 19 * dp);
+        if (call.avatar != null) circleBitmap(c, av, call.avatar); else initial(c, av, call.who);
+        float x2 = r.right - 6 * dp - rr, x1 = x2 - 2 * rr - 8 * dp;
+        circleBtn(c, x1, cy, rr, 0xFFFF6B3D, "no");
+        Icons.x(c, x1, cy, 18 * dp);
+        circleBtn(c, x2, cy, rr, BLUE, "si");
+        Icons.check(c, x2, cy, 26 * dp, WHITE, 1);
+    }
+
+    float timerFrac() {
+        Hub.Timer t = Hub.timer;
+        if (t == null || t.total <= 0) return 1;
+        return t.remaining() / (float) t.total;
+    }
+
+    String timerShort() {
+        Hub.Timer t = Hub.timer;
+        if (t == null) return "";
+        long ms = t.remaining();
+        if (ms >= 60_000) return ((ms + 59_999) / 60_000) + " min";
+        return fmt(ms + 999);
     }
 
     void drawNav(Canvas c, RectF a) {
@@ -1212,12 +1434,16 @@ public class IslandView extends View {
         Hub.Noti n = noti;
         if (n == null) return;
         float cy = a.centerY();
-        notiAvatar(c, a.left + 22 * dp, cy, 44 * dp, n);
-        float tx = a.left + 56 * dp, avail = a.right - tx;
-        txt.setTypeface(bold); txt.setTextSize(16 * dp);
-        left(c, ell(n.title.isEmpty() ? n.app : n.title, avail), tx, cy - 9 * dp, WHITE);
-        txt.setTypeface(regular); txt.setTextSize(13 * dp);
-        left(c, ell(n.app + " · Toca para leer", avail), tx, cy + 12 * dp, GRAY);
+        RectF av = new RectF(a.left, cy - 27 * dp, a.left + 54 * dp, cy + 27 * dp);
+        if (n.pic != null && !n.pic.isRecycled()) circleBitmap(c, av, n.pic);
+        else appIcon(c, av.centerX(), av.centerY(), av.width(), n.pkg);
+        appIcon(c, a.right - 16 * dp, cy, 32 * dp, n.pkg);
+        float tx = a.left + 66 * dp, avail = a.right - 44 * dp - tx;
+        boolean chat = NotiService.MESSAGING.matcher(n.pkg.toLowerCase()).find();
+        txt.setTypeface(regular); txt.setTextSize(12.5f * dp);
+        left(c, ell(chat ? "Te ha enviado un mensaje" : n.app, avail), tx, cy - 10 * dp, GRAY);
+        txt.setTypeface(bold); txt.setTextSize(19 * dp);
+        left(c, ell(n.title.isEmpty() ? n.app : n.title, avail), tx, cy + 12 * dp, WHITE);
     }
 
     float notiFullH(float fullW) {
@@ -1257,28 +1483,36 @@ public class IslandView extends View {
     }
 
     void drawTorch(Canvas c, RectF r, long now) {
-        float cx = r.centerX(), top = r.top + head();
-        float t = Math.min(1, (now - transAt) / 600f);
-        // arco de intensidad
-        RectF arc = new RectF(cx - 46 * dp, top, cx + 46 * dp, top + 92 * dp);
-        border.setStrokeCap(Paint.Cap.ROUND);
-        border.setStrokeWidth(6 * dp);
-        border.setColor(0xFF3A3A3C);
-        c.drawArc(arc, 200, 140, false, border);
-        border.setColor(WHITE);
-        c.drawArc(arc, 200, 140 * t, false, border);
-        border.setStrokeCap(Paint.Cap.BUTT);
-        // brillo
-        float ly = top + 74 * dp;
-        fill.setShader(new RadialGradient(cx, ly - 16 * dp, 60 * dp, new int[]{0x99FFF3B0, 0x00FFF3B0}, null, Shader.TileMode.CLAMP));
-        c.drawCircle(cx, ly - 16 * dp, 60 * dp * t, fill);
+        float cx = r.centerX();
+        float t = Math.min(1, (now - transAt) / 500f);
+        float ease = 1 - (float) Math.pow(1 - t, 3);
+        float headY = r.bottom - 92 * dp;
+        float rad = 96 * dp;
+        RectF arc = new RectF(cx - rad, headY - rad, cx + rad, headY + rad);
+        Path beam = new Path();
+        beam.moveTo(cx - 9 * dp, headY);
+        beam.arcTo(arc, 248, 44 * ease);
+        beam.lineTo(cx + 9 * dp, headY);
+        beam.close();
+        fill.setShader(new LinearGradient(cx, headY, cx, headY - rad, new int[]{0xFFFFFFFF, 0xAAE6E6FF, 0x00FFFFFF}, new float[]{0f, 0.45f, 1f}, Shader.TileMode.CLAMP));
+        c.drawPath(beam, fill);
         fill.setShader(null);
-        Icons.torch(c, cx, ly, 54 * dp, WHITE);
-        txt.setTypeface(bold); txt.setTextSize(12 * dp);
-        txt.setTextAlign(Paint.Align.CENTER);
-        txt.setColor(GRAY);
-        c.drawText("Linterna", cx, r.bottom - 14 * dp, txt);
-        txt.setTextAlign(Paint.Align.LEFT);
+        fill.setColor(0xCCFFFFFF);
+        for (int i = 0; i <= 18; i++) {
+            double ang = Math.toRadians(245 + i * 50.0 / 18);
+            c.drawCircle(cx + (float) Math.cos(ang) * (rad + 6 * dp), headY + (float) Math.sin(ang) * (rad + 6 * dp), 1.2f * dp, fill);
+        }
+        Icons.sun(c, cx + 30 * dp, headY - 34 * dp, 13 * dp, 0);
+        fill.setShader(new RadialGradient(cx, headY, 40 * dp, new int[]{0x88FFFFFF, 0x00FFFFFF}, null, Shader.TileMode.CLAMP));
+        c.drawCircle(cx, headY, 40 * dp * ease, fill);
+        fill.setShader(null);
+        border.setStrokeCap(Paint.Cap.ROUND);
+        border.setColor(WHITE);
+        border.setStrokeWidth(2.2f * dp);
+        c.drawArc(new RectF(cx - 9 * dp, headY - 12 * dp, cx + 9 * dp, headY + 6 * dp), 225, 90, false, border);
+        c.drawArc(new RectF(cx - 15 * dp, headY - 18 * dp, cx + 15 * dp, headY + 12 * dp), 230, 80, false, border);
+        border.setStrokeCap(Paint.Cap.BUTT);
+        Icons.torch(c, cx, headY + 34 * dp, 54 * dp, WHITE);
     }
 
     void drawWallet(Canvas c, RectF a, long now) {

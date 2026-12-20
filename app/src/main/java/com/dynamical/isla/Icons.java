@@ -363,6 +363,72 @@ public final class Icons {
         c.restore();
     }
 
+    public static void speaker(Canvas c, float cx, float cy, float s, int color) {
+        begin(c, cx, cy, s);
+        F.setColor(color);
+        Path p = new Path();
+        p.moveTo(3, 9); p.lineTo(7, 9); p.lineTo(12, 4.5f); p.lineTo(12, 19.5f); p.lineTo(7, 15); p.lineTo(3, 15); p.close();
+        c.drawPath(p, F);
+        S.setColor(color);
+        S.setStrokeWidth(2);
+        c.drawArc(new RectF(10, 8, 18, 16), -55, 110, false, S);
+        c.drawArc(new RectF(9, 4.5f, 22, 19.5f), -55, 110, false, S);
+        c.restore();
+    }
+
+    /** Elegir por dónde suena (altavoz, auriculares…). */
+    public static void output(Canvas c, float cx, float cy, float s, int color) {
+        begin(c, cx, cy, s);
+        S.setColor(color);
+        S.setStrokeWidth(1.8f);
+        c.drawArc(new RectF(4, 3, 20, 19), 140, 260, false, S);
+        c.drawArc(new RectF(8, 7, 16, 15), 140, 260, false, S);
+        F.setColor(color);
+        Path t = new Path();
+        t.moveTo(12, 14); t.lineTo(17, 21.5f); t.lineTo(7, 21.5f); t.close();
+        c.drawPath(t, F);
+        c.restore();
+    }
+
+    /** Botón de parar: aro blanco con cuadrado rojo. */
+    public static void stopBtn(Canvas c, float cx, float cy, float s) {
+        begin(c, cx, cy, s);
+        S.setColor(0xFFFFFFFF);
+        S.setStrokeWidth(2);
+        c.drawCircle(12, 12, 10.5f, S);
+        F.setColor(0xFFFF3B30);
+        c.drawRoundRect(new RectF(7.5f, 7.5f, 16.5f, 16.5f), 2, 2, F);
+        c.restore();
+    }
+
+    /** Vuelta del cronómetro (bandera). */
+    public static void lap(Canvas c, float cx, float cy, float s, int color) {
+        begin(c, cx, cy, s);
+        S.setColor(color);
+        S.setStrokeWidth(2);
+        c.drawCircle(12, 12, 9, S);
+        F.setColor(color);
+        c.drawRect(11, 7, 13, 17, F);
+        c.drawRect(9.5f, 7, 13, 9, F);
+        c.restore();
+    }
+
+    /** Aro del temporizador: se va vaciando. */
+    public static void timerRing(Canvas c, float cx, float cy, float s, int color, float frac) {
+        begin(c, cx, cy, s);
+        S.setColor(0x55FF9F0A);
+        S.setStrokeWidth(2.6f);
+        c.drawCircle(12, 12, 9, S);
+        S.setColor(color);
+        c.drawArc(new RectF(3, 3, 21, 21), -90, 360 * Math.max(0, Math.min(1, frac)), false, S);
+        c.restore();
+    }
+
+    public static void recDot(Canvas c, float cx, float cy, float s) {
+        F.setColor(0xFFFF3B30);
+        c.drawCircle(cx, cy, s * 0.22f, F);
+    }
+
     public static void alarmBell(Canvas c, float cx, float cy, float s, int color, float rot) {
         bell(c, cx, cy, s, color, rot);
     }

@@ -20,7 +20,7 @@ public class Hub {
     public static class Music {
         public String title = "", artist = "", pkg = "";
         public Bitmap art;
-        public boolean playing, whatsapp;
+        public boolean playing, whatsapp, musicApp;
         public long duration, position, updateTime;
         public float speed = 1f;
         public MediaController ctl; // null = demostración
@@ -41,7 +41,7 @@ public class Hub {
     }
 
     public static class Timer {
-        public long end, left;
+        public long end, left, total;
         public boolean running = true;
         public String key = "";
         public PendingIntent pause, cancel, open;
@@ -80,6 +80,13 @@ public class Hub {
         }
     }
 
+    /** Sonido de una app sin reproductor (TikTok, Instagram…). */
+    public static class AppAudio {
+        public String pkg = "";
+        public boolean playing;
+        public long changedAt;
+    }
+
     /** Notificación normal (Snapchat, WhatsApp, Instagram…). */
     public static class Noti {
         public String key = "", pkg = "", app = "", title = "", text = "";
@@ -94,6 +101,10 @@ public class Hub {
     public static volatile boolean locked, unlocking;
     public static volatile long recStart; // 0 = no se está grabando
     public static volatile String lastRecPkg;
+    public static volatile String lastRecKind = "rec";
+    public static volatile long lastRecDur;
+    public static volatile AppAudio appAudio;
+    public static volatile String fgPkg = ""; // app que tienes abierta ahora
 
     static final Handler main = new Handler(Looper.getMainLooper());
     static final Map<String, Bitmap> icons = new HashMap<>();

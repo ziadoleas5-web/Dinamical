@@ -83,6 +83,8 @@ public class IslandService extends AccessibilityService {
         registerReceivers();
         listenTorch();
         listenMic();
+        loadLaunchers();
+        Hub.main.post(audioPoll);
         view.reloadPrefs();
     }
 
@@ -408,6 +410,7 @@ public class IslandService extends AccessibilityService {
         try { if (cam != null) cam.unregisterTorchCallback(torchCb); } catch (Exception ignored) { }
         stopScan();
         Hub.main.removeCallbacks(rescan);
+        Hub.main.removeCallbacks(audioPoll);
         try { if (audio != null) audio.unregisterAudioRecordingCallback(recCb); } catch (Exception ignored) { }
         if (view != null) {
             try { wm.removeView(view); } catch (Exception ignored) { }
@@ -422,8 +425,75 @@ public class IslandService extends AccessibilityService {
     @Override
     public void onDestroy() { cleanup(); super.onDestroy(); }
 
+    // ------------------------------------------------------------------ qué app está abierta y si suena
+
+    final Set<String> launchers = new HashSet<>();
+
     @Override
-    public void onAccessibilityEvent(AccessibilityEvent event) { }
+    public void onAccessibilityEvent(AccessibilityEvent e) {
+        if (e == null || e.getEventType() != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED || e.getPackageName() == null) return;
+        String pk = e.getPackageName().toString();
+        if (pk.equals(getPackageName()) || pk.equals("com.android.systemui") || pk.equals("android")) return;
+        Hub.fgPkg = pk;
+    }
+
+    void loadLaunchers() {
+        try {
+            Intent h = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME);
+            for (android.content.pm.ResolveInfo ri : getPackageManager().queryIntentActivities(h, 0))
+                launchers.add(ri.activityInfo.packageName);
+        } catch (Exception ignored) {
+        }
+    }
+
+    boolean realApp(String pk) {
+        return pk != null && !pk.isEmpty() && !launchers.contains(pk) && !pk.equals(getPackageName())
+                && !pk.startsWith("com.android.settings") && !pk.equals("com.miui.securitycenter");
+    }
+
+    final Runnable audioPoll = new Runnable() {
+        @Override
+        public void run() {
+            checkAppAudio();
+            Hub.main.postDelayed(this, 1000);
+        }
+    };
+
+    /** YouTube, TikTok, Instagram…: logo de la app y ondas (verdes si suena, grises en pausa). */
+    void checkAppAudio() {
+        if (audio == null || view == null) return;
+        boolean active = audio.isMusicActive();
+        Hub.Music m = Hub.music;
+        boolean session = m != null && m.ctl != null && m.playing;
+        Hub.AppAudio a = Hub.appAudio;
+        long now = System.currentTimeMillis();
+        if (session || Hub.call != null) {
+            if (a != null) { Hub.appAudio = null; view.refresh(); }
+            return;
+        }
+        if (active) {
+            if (a == null || !a.playing) {
+                String pk = a != null ? a.pkg : Hub.fgPkg;
+                if (!realApp(pk)) return;
+                Hub.AppAudio n = new Hub.AppAudio();
+                n.pkg = pk;
+                n.playing = true;
+                Hub.appAudio = n;
+                view.refresh();
+            }
+        } else if (a != null && a.playing) {
+            a.playing = false;
+            a.changedAt = now;
+            view.refresh();
+        } else if (a != null && now - a.changedAt > 6000) {
+            Hub.appAudio = null;
+            view.refresh();
+        }
+    }
+
+    int rotation() {
+        try { return wm.getDefaultDisplay().getRotation(); } catch (Exception e) { return 0; }
+    }
 
     @Override
     public void onInterrupt() { }

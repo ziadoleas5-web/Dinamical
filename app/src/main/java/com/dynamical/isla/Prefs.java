@@ -14,8 +14,8 @@ public class Prefs {
     public String callMode = "isla";
     public boolean fMusic = true, fCalls = true, fBt = true, fCharge = true,
             fSound = true, fDnd = true, fLock = true, fTimer = true,
-            fNoti = true, fTorch = true, fRec = true, fLive = true, fAlarm = true, fFace = false,
-            fBatLow = true, fWallet = true, hideLand = true;
+            fNoti = true, fTorch = true, fRec = true, fLive = true, fAlarm = true, fFace = true,
+            fBatLow = true, fWallet = true, hideLand = false;
 
     static SharedPreferences sp(Context c) {
         return c.getSharedPreferences("dyn", Context.MODE_PRIVATE);
@@ -57,10 +57,10 @@ public class Prefs {
                 p.fRec = f.optBoolean("grabar", true);
                 p.fLive = f.optBoolean("envivo", true);
                 p.fAlarm = f.optBoolean("alarma", true);
-                p.fFace = f.optBoolean("cara", false);
+                p.fFace = f.optBoolean("cara2", true);
                 p.fBatLow = f.optBoolean("bateria", true);
                 p.fWallet = f.optBoolean("wallet", true);
-                p.hideLand = f.optBoolean("horizontal", true);
+                p.hideLand = f.optBoolean("horizontal2", false);
             }
         } catch (Exception ignored) {
         }

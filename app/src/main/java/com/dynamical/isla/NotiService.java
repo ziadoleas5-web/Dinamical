@@ -43,6 +43,19 @@ public class NotiService extends NotificationListenerService {
             "com.google.android.apps.youtube.music.pwa"
     };
 
+    static final String[] MUSIC_APPS = {
+            "com.spotify", "com.google.android.apps.youtube.music", "deezer", "soundcloud", "com.amazon.mp3",
+            "com.apple.android.music", "com.miui.player", "com.aspiro.tidal", "audiomack", "pandora",
+            "com.sec.android.app.music", "com.shazam", "com.musicplayer", "music"
+    };
+
+    static boolean isMusicApp(String pkg) {
+        String p = pkg.toLowerCase(Locale.ROOT);
+        if (p.equals("com.google.android.youtube")) return false;
+        for (String m : MUSIC_APPS) if (p.contains(m)) return true;
+        return false;
+    }
+
     final MediaSessionManager.OnActiveSessionsChangedListener sessions = this::pick;
 
     final MediaController.Callback cb = new MediaController.Callback() {
@@ -117,6 +130,7 @@ public class NotiService extends NotificationListenerService {
         m.ctl = c;
         m.pkg = c.getPackageName();
         m.whatsapp = m.pkg.contains("whatsapp");
+        m.musicApp = isMusicApp(m.pkg);
         MediaMetadata md = c.getMetadata();
         if (md != null) {
             m.title = str(md.getString(MediaMetadata.METADATA_KEY_TITLE));
@@ -136,7 +150,8 @@ public class NotiService extends NotificationListenerService {
         lastTitle = m.title;
         Hub.music = m;
         Hub.changed();
-        if (fresh) Hub.musicStarted();
+        // solo las apps de música se hacen grandes; YouTube, Instagram, TikTok… se quedan pequeñas
+        if (fresh && m.musicApp) Hub.musicStarted();
     }
 
     // ================================================================== notificaciones
@@ -151,9 +166,12 @@ public class NotiService extends NotificationListenerService {
         if (Hub.call != null && k.equals(Hub.call.key)) { Hub.call = null; ch = true; }
         if (Hub.timer != null && k.equals(Hub.timer.key)) { Hub.timer = null; ch = true; }
         if (Hub.live != null && k.equals(Hub.live.key)) {
-            if ("rec".equals(Hub.live.kind)) {
-                Hub.lastRecPkg = Hub.live.pkg;
-                Hub.flash("recSaved", null, 4000);
+            if ("rec".equals(Hub.live.kind) || "screen".equals(Hub.live.kind)) {
+                Hub.Live l = Hub.live;
+                Hub.lastRecPkg = l.pkg;
+                Hub.lastRecKind = l.kind;
+                Hub.lastRecDur = l.hasChrono ? System.currentTimeMillis() - l.chrono : 0;
+                Hub.flash("recSaved", null, 6000);
             }
             Hub.live = null;
             ch = true;
@@ -194,6 +212,8 @@ public class NotiService extends NotificationListenerService {
             t.key = sbn.getKey();
             t.end = n.when;
             t.open = n.contentIntent;
+            Hub.Timer prev = Hub.timer;
+            t.total = prev != null && prev.key.equals(t.key) && prev.total > 0 ? prev.total : t.end - System.currentTimeMillis();
             Notification.Action[] a = n.actions;
             if (a != null && a.length > 0) t.pause = a[0].actionIntent;
             if (a != null && a.length > 1) t.cancel = a[1].actionIntent;
@@ -204,12 +224,27 @@ public class NotiService extends NotificationListenerService {
             return;
         }
 
-        // 4) cronómetro u otra cosa del reloj
-        if (clock && ongoing) {
-            Hub.Live l = live(sbn, n, "clock", title, text);
-            if (chrono && !countDown) { l.hasChrono = true; l.chrono = n.when; }
-            setLive(l, initial);
-            return;
+        // 4) cronómetro u otra cosa del reloj (el reloj de Xiaomi a veces no la marca como "fija")
+        if (clock) {
+            String sub = str(ex.getCharSequence(Notification.EXTRA_SUB_TEXT));
+            String info = str(ex.getCharSequence(Notification.EXTRA_INFO_TEXT));
+            String bigT = str(ex.getCharSequence(Notification.EXTRA_BIG_TEXT));
+            String all = (title + " " + text + " " + sub + " " + info + " " + bigT).toLowerCase(Locale.ROOT);
+            boolean sw = all.contains("cronómetro") || all.contains("cronometro") || all.contains("stopwatch") || all.contains("vuelta") || all.contains("lap");
+            String t = Hub.Live.timeIn(title + " " + text + " " + sub + " " + info + " " + bigT);
+            if (ongoing || sw || chrono || t != null) {
+                Hub.Live l = live(sbn, n, "clock", title, text);
+                if (t != null && Hub.Live.timeIn(title) == null && Hub.Live.timeIn(text) == null) l.text = t;
+                if (chrono && !countDown) { l.hasChrono = true; l.chrono = n.when; }
+                else if (t == null) {
+                    // sin números a la vista: contamos nosotros desde que apareció
+                    Hub.Live old = Hub.live;
+                    l.hasChrono = true;
+                    l.chrono = old != null && old.key.equals(l.key) && old.hasChrono ? old.chrono : sbn.getPostTime();
+                }
+                setLive(l, initial);
+                return;
+            }
         }
 
         // 5) Google Maps / Waze
@@ -222,7 +257,17 @@ public class NotiService extends NotificationListenerService {
             return;
         }
 
-        // 6) grabadora
+        // 6a) grabación de pantalla
+        if (ongoing && lp.contains("screenrecorder")) {
+            Hub.Live l = live(sbn, n, "screen", title, text);
+            Hub.Live old = Hub.live;
+            if (chrono) { l.hasChrono = true; l.chrono = n.when; }
+            else { l.hasChrono = true; l.chrono = old != null && old.key.equals(l.key) ? old.chrono : sbn.getPostTime(); }
+            setLive(l, initial);
+            return;
+        }
+
+        // 6b) grabadora de voz
         if (ongoing && (lp.contains("soundrecorder") || lp.contains("recorder"))) {
             Hub.Live l = live(sbn, n, "rec", title, text);
             if (chrono) { l.hasChrono = true; l.chrono = n.when; }
