@@ -241,6 +241,132 @@ public final class Icons {
         c.restore();
     }
 
+
+    public static void buds(Canvas c, float cx, float cy, float s, int color) {
+        begin(c, cx, cy, s);
+        F.setColor(color);
+        // auricular izquierdo y derecho: cabeza redonda + palito
+        c.drawCircle(7, 7.5f, 3.6f, F);
+        c.drawRoundRect(new RectF(6.6f, 8, 9.4f, 20), 1.4f, 1.4f, F);
+        c.drawCircle(17, 7.5f, 3.6f, F);
+        c.drawRoundRect(new RectF(14.6f, 8, 17.4f, 20), 1.4f, 1.4f, F);
+        c.restore();
+    }
+
+    public static void torch(Canvas c, float cx, float cy, float s, int color) {
+        begin(c, cx, cy, s);
+        F.setColor(color);
+        Path head = new Path();
+        head.moveTo(6.5f, 3);
+        head.lineTo(17.5f, 3);
+        head.lineTo(17.5f, 6);
+        head.lineTo(15, 10);
+        head.lineTo(9, 10);
+        head.lineTo(6.5f, 6);
+        head.close();
+        c.drawPath(head, F);
+        c.drawRoundRect(new RectF(9, 10.8f, 15, 22), 1.6f, 1.6f, F);
+        F.setColor(0xFF000000);
+        c.drawCircle(12, 14.5f, 1.2f, F);
+        c.restore();
+    }
+
+    public static void mic(Canvas c, float cx, float cy, float s, int color) {
+        begin(c, cx, cy, s);
+        F.setColor(color);
+        c.drawRoundRect(new RectF(9, 2.5f, 15, 14.5f), 3, 3, F);
+        S.setColor(color);
+        S.setStrokeWidth(2);
+        c.drawArc(new RectF(5.5f, 5, 18.5f, 18), 0, 180, false, S);
+        c.drawLine(12, 18, 12, 21.5f, S);
+        c.restore();
+    }
+
+    /** Carita de desbloqueo facial (esquinas + ojos + boca). */
+    public static void face(Canvas c, float cx, float cy, float s, int color) {
+        begin(c, cx, cy, s);
+        S.setColor(color);
+        S.setStrokeWidth(1.6f);
+        Path p = new Path();
+        p.moveTo(2, 7); p.lineTo(2, 4); p.quadTo(2, 2, 4, 2); p.lineTo(7, 2);
+        p.moveTo(17, 2); p.lineTo(20, 2); p.quadTo(22, 2, 22, 4); p.lineTo(22, 7);
+        p.moveTo(22, 17); p.lineTo(22, 20); p.quadTo(22, 22, 20, 22); p.lineTo(17, 22);
+        p.moveTo(7, 22); p.lineTo(4, 22); p.quadTo(2, 22, 2, 20); p.lineTo(2, 17);
+        c.drawPath(p, S);
+        c.drawLine(8.5f, 8.5f, 8.5f, 10.5f, S);
+        c.drawLine(15.5f, 8.5f, 15.5f, 10.5f, S);
+        Path n = new Path();
+        n.moveTo(12, 8.5f); n.lineTo(12, 13); n.lineTo(11, 13);
+        c.drawPath(n, S);
+        c.drawArc(new RectF(8.5f, 12.5f, 15.5f, 17.5f), 20, 140, false, S);
+        c.restore();
+    }
+
+    /** Tic dibujado poco a poco (t de 0 a 1). */
+    public static void check(Canvas c, float cx, float cy, float s, int color, float t) {
+        begin(c, cx, cy, s);
+        S.setColor(color);
+        S.setStrokeWidth(2.6f);
+        Path p = new Path();
+        p.moveTo(6, 12.5f);
+        if (t < 0.4f) {
+            float k = t / 0.4f;
+            p.lineTo(6 + 4 * k, 12.5f + 4 * k);
+        } else {
+            float k = Math.min(1, (t - 0.4f) / 0.6f);
+            p.lineTo(10, 16.5f);
+            p.lineTo(10 + 8.5f * k, 16.5f - 9.5f * k);
+        }
+        c.drawPath(p, S);
+        c.restore();
+    }
+
+    public static void cross(Canvas c, float cx, float cy, float s, int color) {
+        begin(c, cx, cy, s);
+        S.setColor(color);
+        S.setStrokeWidth(2.6f);
+        c.drawLine(7, 7, 17, 17, S);
+        c.drawLine(17, 7, 7, 17, S);
+        c.restore();
+    }
+
+    public static void stopwatch(Canvas c, float cx, float cy, float s, int color, float angle) {
+        begin(c, cx, cy, s);
+        S.setColor(color);
+        S.setStrokeWidth(2.2f);
+        c.drawCircle(12, 13.5f, 8, S);
+        c.drawLine(10, 2.5f, 14, 2.5f, S);
+        c.drawLine(12, 2.5f, 12, 5.5f, S);
+        c.save();
+        c.rotate(angle, 12, 13.5f);
+        c.drawLine(12, 13.5f, 12, 8.5f, S);
+        c.restore();
+        c.restore();
+    }
+
+    /** Flecha de giro por si Maps no manda su dibujo. */
+    public static void arrow(Canvas c, float cx, float cy, float s, int color) {
+        begin(c, cx, cy, s);
+        S.setColor(color);
+        S.setStrokeWidth(2.6f);
+        Path p = new Path();
+        p.moveTo(8, 21);
+        p.lineTo(8, 12);
+        p.quadTo(8, 8, 12, 8);
+        p.lineTo(19, 8);
+        c.drawPath(p, S);
+        Path h = new Path();
+        h.moveTo(15, 4);
+        h.lineTo(19.5f, 8);
+        h.lineTo(15, 12);
+        c.drawPath(h, S);
+        c.restore();
+    }
+
+    public static void alarmBell(Canvas c, float cx, float cy, float s, int color, float rot) {
+        bell(c, cx, cy, s, color, rot);
+    }
+
     // ---------- lector mínimo de rutas SVG (M L H V C S Q Z, mayúsculas y minúsculas) ----------
     static Path parse(String d) {
         Path p = new Path();

@@ -121,8 +121,14 @@ public class MainActivity extends Activity {
         return s != null && s.contains(getPackageName() + "/");
     }
 
+    boolean granted(String p) {
+        return checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED;
+    }
+
     boolean btOn() {
-        return Build.VERSION.SDK_INT < 31 || checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED;
+        boolean loc = granted(Manifest.permission.ACCESS_FINE_LOCATION);
+        if (Build.VERSION.SDK_INT < 31) return loc;
+        return granted(Manifest.permission.BLUETOOTH_CONNECT) && granted(Manifest.permission.BLUETOOTH_SCAN) && loc;
     }
 
     boolean batOn() {
@@ -154,7 +160,9 @@ public class MainActivity extends Activity {
                 start(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS));
                 break;
             case "bt":
-                if (Build.VERSION.SDK_INT >= 31) requestPermissions(new String[]{Manifest.permission.BLUETOOTH_CONNECT}, BT);
+                if (Build.VERSION.SDK_INT >= 31)
+                    requestPermissions(new String[]{Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.ACCESS_FINE_LOCATION}, BT);
+                else requestPermissions(new String[]{Manifest.permission.ACCESS_FINE_LOCATION}, BT);
                 break;
             case "bat":
                 if (!start(new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:" + getPackageName()))))

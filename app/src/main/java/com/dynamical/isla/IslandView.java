@@ -2,6 +2,7 @@ package com.dynamical.isla;
 
 import android.app.PendingIntent;
 import android.content.Context;
+import android.content.Intent;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
@@ -9,11 +10,15 @@ import android.graphics.DashPathEffect;
 import android.graphics.LinearGradient;
 import android.graphics.Paint;
 import android.graphics.Path;
+import android.graphics.RadialGradient;
 import android.graphics.RectF;
 import android.graphics.Shader;
 import android.graphics.Typeface;
 import android.os.BatteryManager;
 import android.os.SystemClock;
+import android.provider.AlarmClock;
+import android.text.Layout;
+import android.text.StaticLayout;
 import android.text.TextPaint;
 import android.text.TextUtils;
 import android.view.HapticFeedbackConstants;
@@ -23,44 +28,61 @@ import android.view.View;
 import java.util.ArrayList;
 import java.util.List;
 
-/** La isla: se estira con muelle, dibuja cada estado y responde a toques. */
+/**
+ * La isla. Regla de oro: lo pequeño va a los lados de la cámara y lo grande va
+ * debajo de la cámara, así nunca tapa nada.
+ */
 public class IslandView extends View {
 
     static final int WHITE = 0xFFFFFFFF, GREEN = 0xFF30D158, RED = 0xFFFF3B30, ORANGE = 0xFFFF9F0A,
-            GRAY = 0xFF8E8E93, PURPLE = 0xFFBF5AF2, YELLOW = 0xFFFFD60A, BLUE = 0xFF0A84FF, DARK = 0xFF3A3A3C;
+            GRAY = 0xFF8E8E93, PURPLE = 0xFFBF5AF2, YELLOW = 0xFFFFD60A, BLUE = 0xFF0A84FF, DARK = 0xFF2C2C2E;
 
     final IslandService svc;
     final float dp;
     Prefs p;
 
-    // tamaño animado (px) y objetivo
-    float aw, ah, vw, vh, tw, th;
+    // tamaño animado
+    float aw, ah, vw, vh, tw, th, rad, trad;
     boolean animating;
     long lastNs;
 
-    String geom = "idle", key = "", secondary;
+    String key = "idle", secondary;
+    boolean big;            // true = forma grande (contenido debajo de la cámara)
+    float sideW;            // ancho de cada lado en modo pequeño
     long keyAt;
 
-    // avisos cortos (Ring, SHHH, Bluetooth…)
+    // avisos cortos
     String trans, transText;
+    int transNum = -1;
+    boolean transOk = true;
     long transAt;
     final Runnable endTrans = () -> { trans = null; refresh(); };
 
-    String expanded;           // "music", "timer", "call"
+    String expanded;        // "music","disc","call","timer","rec","live"
     boolean autoOpen;
     final Runnable autoClose = () -> {
-        if (autoOpen && "music".equals(expanded)) { expanded = null; refresh(); }
-        autoOpen = false;
+        if (autoOpen) { expanded = null; autoOpen = false; refresh(); }
     };
 
-    boolean edit;
-    long bounceAt, unlockAt;
+    Hub.Noti noti;
+    boolean notiFull;
+    final Runnable notiEnd = () -> { if (!notiFull) { noti = null; refresh(); } };
+
+    int face;               // 0 nada, 1 mirando, 2 bien
+    long faceAt;
+    final Runnable faceEnd = () -> { face = 0; refresh(); };
+
+    boolean edit, landscape;
+    long bounceAt, unlockAt, lastTap;
     int winX, winY, winW, winH;
 
     final Paint bg = new Paint(Paint.ANTI_ALIAS_FLAG), border = new Paint(Paint.ANTI_ALIAS_FLAG),
             dash = new Paint(Paint.ANTI_ALIAS_FLAG), fill = new Paint(Paint.ANTI_ALIAS_FLAG),
             bmp = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
     final TextPaint txt = new TextPaint(Paint.ANTI_ALIAS_FLAG);
+    final Typeface bold = Typeface.create(Typeface.DEFAULT, Typeface.BOLD),
+            light = Typeface.create("sans-serif-light", Typeface.NORMAL),
+            regular = Typeface.create(Typeface.DEFAULT, Typeface.NORMAL);
 
     static class Btn {
         final RectF r; final String id;
@@ -78,75 +100,148 @@ public class IslandView extends View {
         dash.setColor(ORANGE);
         dash.setStrokeWidth(2 * dp);
         dash.setPathEffect(new DashPathEffect(new float[]{8 * dp, 5 * dp}, 0));
-        txt.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
+        txt.setTypeface(bold);
         p = Prefs.load(ctx);
     }
 
-    // ------------------------------------------------------------------ estado
+    // ================================================================== estado
 
-    public void reloadPrefs() {
-        p = Prefs.load(getContext());
-        refresh();
-    }
+    public void reloadPrefs() { p = Prefs.load(getContext()); refresh(); }
 
-    public void setEdit(boolean on) {
-        edit = on;
-        refresh();
-    }
+    public void setEdit(boolean on) { edit = on; refresh(); }
+
+    public void setLandscape(boolean on) { landscape = on; refresh(); }
 
     float screenW() { return getResources().getDisplayMetrics().widthPixels; }
 
     float cxPx() { return p.cx < 0 ? screenW() / 2f : p.cx * dp; }
 
-    boolean showCall() {
-        return Hub.call != null && p.fCalls && !"sistema".equals(p.callMode);
-    }
+    float H() { return p.h * dp; }
+
+    float W() { return p.w * dp; }
+
+    boolean showCall() { return Hub.call != null && p.fCalls && !"sistema".equals(p.callMode); }
 
     boolean ringing() { return showCall() && Hub.call.ringing; }
+
+    boolean alarmOn() { return Hub.alarm != null && p.fAlarm; }
+
+    boolean recOn() {
+        return p.fRec && (Hub.recStart > 0 || (Hub.live != null && "rec".equals(Hub.live.kind)));
+    }
+
+    boolean liveOn() {
+        Hub.Live l = Hub.live;
+        if (l != null && l.expire > 0 && System.currentTimeMillis() > l.expire) { Hub.live = null; return false; }
+        return l != null && p.fLive && !"rec".equals(l.kind);
+    }
 
     String primary() {
         if (showCall()) return "call";
         if (Hub.locked && p.fLock) return "lock";
+        if (recOn()) return "rec";
+        if (liveOn()) return "live";
         if (Hub.timer != null && p.fTimer) return "timer";
         if (Hub.music != null && p.fMusic) return "music";
         return null;
     }
 
     String second(String pr) {
-        if (Hub.timer != null && p.fTimer && !"timer".equals(pr)) return "timer";
-        if (Hub.music != null && p.fMusic && !"music".equals(pr)) return "music";
+        if ("lock".equals(pr) && Hub.music != null && p.fMusic) return "music";
+        String[] order = {"rec", "live", "timer", "music"};
+        for (String o : order) {
+            if (o.equals(pr)) continue;
+            if ("rec".equals(o) && recOn()) return o;
+            if ("live".equals(o) && liveOn()) return o;
+            if ("timer".equals(o) && Hub.timer != null && p.fTimer) return o;
+            if ("music".equals(o) && Hub.music != null && p.fMusic) return o;
+        }
+        return null;
+    }
+
+    String compactKey(String pr) {
+        if (pr == null) return "idle";
+        switch (pr) {
+            case "call": return "cc";
+            case "lock": return "lk";
+            case "rec": return "rc";
+            case "live": return "nav".equals(Hub.live.kind) ? "nav" : "clock".equals(Hub.live.kind) ? "sw" : "lv";
+            case "timer": return "tc";
+            case "music": return "mc";
+        }
+        return "idle";
+    }
+
+    String bigKey(String e) {
+        switch (e) {
+            case "music": return Hub.music != null && p.fMusic ? "mx" : null;
+            case "disc": return Hub.music != null && p.fMusic ? "disc" : null;
+            case "call": return showCall() && !Hub.call.ringing ? "ca" : null;
+            case "timer": return Hub.timer != null && p.fTimer ? "tx" : null;
+            case "rec": return recOn() ? "rx" : null;
+            case "live":
+                if (!liveOn()) return null;
+                return "nav".equals(Hub.live.kind) ? "navx" : "clock".equals(Hub.live.kind) ? "swx" : "lvx";
+        }
         return null;
     }
 
     void compute() {
         secondary = null;
-        if (trans != null) { geom = "btOn".equals(trans) ? "cmpL" : "cmp"; key = "t:" + trans; return; }
-        if (ringing()) { geom = "call"; key = "cr"; return; }
-        if ("music".equals(expanded) && Hub.music != null && p.fMusic) { geom = "music"; key = "mx"; return; }
-        if ("timer".equals(expanded) && Hub.timer != null && p.fTimer) { geom = "timer"; key = "tx"; return; }
-        if ("call".equals(expanded) && showCall()) { geom = "call"; key = "ca"; return; }
-        expanded = null;
+        big = true;
+        if (face == 1) { key = "face"; return; }
+        if (face == 2) { key = "faceok"; return; }
+        if (trans != null) {
+            if ("torch".equals(trans) || "wallet".equals(trans)) { key = "t:" + trans; return; }
+            big = false; key = "t:" + trans; return;
+        }
+        if (ringing()) { key = "cr"; return; }
+        if (alarmOn()) { key = "alx"; return; }
+        if (noti != null) { key = notiFull ? "nf" : "np"; return; }
+        if (expanded != null) {
+            String k = bigKey(expanded);
+            if (k != null) { key = k; return; }
+            expanded = null;
+            autoOpen = false;
+        }
+        big = false;
         String pr = primary();
-        if ("call".equals(pr)) { geom = "cmp"; key = "cc"; }
-        else if ("lock".equals(pr)) { geom = "cmpS"; key = "lk"; }
-        else if ("timer".equals(pr)) { geom = "cmp"; key = "tc"; }
-        else if ("music".equals(pr)) { geom = "cmp"; key = "mc"; }
-        else { geom = "idle"; key = "idle"; }
-        if ("cmp".equals(geom)) secondary = second(pr);
+        key = compactKey(pr);
+        if (!"idle".equals(key)) secondary = second(pr);
     }
 
-    float[] dims(String g) {
-        float W = p.w * dp, H = p.h * dp, SW = screenW();
-        switch (g) {
-            case "cmp": return new float[]{Math.min(SW - 12 * dp, Math.max(W + 120 * dp, W * 1.6f)), H};
-            case "cmpS": return new float[]{W + 58 * dp, H};
-            case "cmpL": return new float[]{Math.min(SW - 12 * dp, Math.max(W + 170 * dp, W * 1.9f)), H};
-            case "music": return new float[]{SW - 14 * dp, 168 * dp};
-            case "call": return new float[]{SW - 14 * dp, 82 * dp};
-            case "timer": return new float[]{SW - 14 * dp, 76 * dp};
-            default: return new float[]{W, H};
+    // ================================================================== medidas
+
+    /** Alto extra para que el contenido grande quede debajo de la cámara. */
+    float head() { return H() + 8 * dp; }
+
+    /** {ancho, alto, radio} de la forma objetivo. */
+    float[] target() {
+        float SW = screenW(), full = SW - 14 * dp;
+        if (!big) {
+            if ("idle".equals(key)) return new float[]{W(), H(), H() / 2};
+            sideW = sides();
+            float w = Math.min(SW - 12 * dp, W() + 2 * (sideW + pad()));
+            return new float[]{w, H(), H() / 2};
         }
+        switch (key) {
+            case "face": case "faceok": return new float[]{124 * dp, Math.max(124 * dp, head() + 92 * dp), 38 * dp};
+            case "t:torch": return new float[]{150 * dp, head() + 140 * dp, 40 * dp};
+            case "disc": return new float[]{190 * dp, 190 * dp, 95 * dp};
+            case "mx": return new float[]{full, head() + 130 * dp, 44 * dp};
+            case "cr": case "ca": return new float[]{full, head() + 62 * dp, 40 * dp};
+            case "alx": return new float[]{full, head() + 66 * dp, 40 * dp};
+            case "tx": case "swx": return new float[]{full, head() + 58 * dp, 40 * dp};
+            case "rx": return new float[]{full, head() + (recButtons() ? 108 : 58) * dp, 40 * dp};
+            case "navx": case "lvx": return new float[]{full, head() + 84 * dp, 40 * dp};
+            case "np": return new float[]{full, head() + 52 * dp, 38 * dp};
+            case "nf": return new float[]{full, head() + notiFullH(full), 38 * dp};
+            case "t:wallet": return new float[]{full, head() + 96 * dp, 40 * dp};
+        }
+        return new float[]{W(), H(), H() / 2};
     }
+
+    float pad() { return H() * 0.3f; }
 
     RectF rectFor(float w, float h) {
         float SW = screenW(), m = 6 * dp;
@@ -164,9 +259,9 @@ public class IslandView extends View {
 
     public void refresh() {
         if (p == null) p = Prefs.load(getContext());
-        if (!p.active) {
+        if (!p.active || (landscape && p.hideLand)) {
             setVisibility(GONE);
-            svc.setWindow(0, 0, 1, 1);
+            svc.setWindow(0, -10, 1, 1);
             return;
         }
         setVisibility(VISIBLE);
@@ -175,10 +270,9 @@ public class IslandView extends View {
         if (!key.equals(old)) keyAt = SystemClock.uptimeMillis();
         if ("lk".equals(key) && Hub.unlocking && unlockAt == 0) unlockAt = SystemClock.uptimeMillis();
         if (!Hub.unlocking) unlockAt = 0;
-        float[] d = dims(geom);
-        tw = d[0];
-        th = d[1];
-        if (aw <= 0) { aw = tw; ah = th; }
+        float[] t = target();
+        tw = t[0]; th = t[1]; trad = t[2];
+        if (aw <= 0) { aw = tw; ah = th; rad = trad; }
         animating = true;
         lastNs = 0;
         fitWindow(true);
@@ -187,70 +281,107 @@ public class IslandView extends View {
 
     void fitWindow(boolean union) {
         RectF u = rectFor(aw, ah);
-        if (union) u.union(rectFor(tw, th));
-        if (secondary != null) u.union(bubbleRect(rectFor(union ? tw : aw, union ? th : ah)));
-        float pad = (p.bw + 7) * dp;
-        winX = (int) Math.floor(u.left - pad);
-        winY = (int) Math.floor(u.top - pad);
-        winW = (int) Math.ceil(u.width() + 2 * pad);
-        winH = (int) Math.ceil(u.height() + 2 * pad);
+        RectF t = rectFor(tw, th);
+        if (union) u.union(t);
+        if (secondary != null) u.union(bubbleRect(union ? t : rectFor(aw, ah)));
+        float pd = (p.bw + 7) * dp;
+        winX = (int) Math.floor(u.left - pd);
+        winY = (int) Math.floor(u.top - pd);
+        winW = (int) Math.ceil(u.width() + 2 * pd);
+        winH = (int) Math.ceil(u.height() + 2 * pd);
         svc.setWindow(winX, winY, winW, winH);
     }
 
-    // ------------------------------------------------------------------ acciones externas
+    // ================================================================== acciones de fuera
 
-    public void flash(String type, String text, int ms) {
+    public void flash(String type, String text, int ms) { flash(type, text, -1, true, ms); }
+
+    public void flash(String type, String text, int num, boolean ok, int ms) {
         if (p == null || !p.active) return;
-        trans = type;
-        transText = text;
+        trans = type; transText = text; transNum = num; transOk = ok;
         transAt = SystemClock.uptimeMillis();
-        expanded = null;
-        autoOpen = false;
         removeCallbacks(endTrans);
         postDelayed(endTrans, ms);
         refresh();
     }
 
-    public void autoExpandMusic() {
-        if (ringing() || trans != null || p == null || !p.fMusic) return;
-        expanded = "music";
+    /** Se pone grande unos segundos y luego vuelve a pequeño. */
+    public void peek(String what, int ms) {
+        if (p == null || !p.active || ringing() || alarmOn() || trans != null || noti != null) return;
+        if (expanded != null && !autoOpen) return; // el usuario lo abrió: no molestar
+        expanded = what;
         autoOpen = true;
         removeCallbacks(autoClose);
-        postDelayed(autoClose, 3200);
+        postDelayed(autoClose, ms);
         refresh();
     }
 
-    public void collapse() {
-        if (expanded != null && !ringing()) { expanded = null; refresh(); }
+    public void showNoti(Hub.Noti n) {
+        if (p == null || !p.active || !p.fNoti || ringing() || alarmOn()) return;
+        noti = n;
+        notiFull = false;
+        expanded = null;
+        removeCallbacks(notiEnd);
+        postDelayed(notiEnd, 5000);
+        refresh();
     }
 
-    /** Botones de "Probar animaciones" de la app. */
+    public void wallet(boolean ok, String text) {
+        if (p != null && p.fWallet) flash("wallet", text, -1, ok, 4500);
+    }
+
+    public void faceScan() {
+        if (p == null || !p.fFace || !p.fLock) return;
+        face = 1;
+        faceAt = SystemClock.uptimeMillis();
+        removeCallbacks(faceEnd);
+        postDelayed(faceEnd, 4000);
+        refresh();
+    }
+
+    /** Devuelve true si estaba mirando la cara (y enseña el tic). */
+    public boolean faceOk() {
+        if (face != 1) return false;
+        face = 2;
+        faceAt = SystemClock.uptimeMillis();
+        removeCallbacks(faceEnd);
+        postDelayed(faceEnd, 1100);
+        refresh();
+        return true;
+    }
+
+    public void collapse() {
+        boolean ch = false;
+        if (notiFull || noti != null) { noti = null; notiFull = false; ch = true; }
+        if (expanded != null) { expanded = null; autoOpen = false; ch = true; }
+        if (ch) refresh();
+    }
+
+    // ================================================================== demostraciones
+
     public void demo(String what) {
         long now = System.currentTimeMillis();
         switch (what) {
             case "music": {
                 Hub.Music m = new Hub.Music();
-                m.title = "Canción de prueba";
-                m.artist = "Dynamical";
-                m.playing = true;
-                m.duration = 203000;
-                m.updateTime = SystemClock.elapsedRealtime();
+                m.title = "Canción de prueba"; m.artist = "Dynamical"; m.playing = true;
+                m.duration = 203000; m.updateTime = SystemClock.elapsedRealtime();
                 Hub.music = m;
-                autoExpandMusic();
+                peek("music", 5000);
                 break;
             }
-            case "pause": {
-                Hub.Music m = Hub.music;
-                if (m == null) { demo("music"); return; }
-                act("pp");
+            case "pause": if (Hub.music == null) demo("music"); else act("pp"); break;
+            case "wa": {
+                Hub.Music m = new Hub.Music();
+                m.title = "Mamá"; m.artist = "Audio de WhatsApp"; m.playing = true; m.whatsapp = true;
+                m.pkg = "com.whatsapp"; m.duration = 42000; m.updateTime = SystemClock.elapsedRealtime();
+                Hub.music = m;
+                peek("music", 5000);
                 break;
             }
             case "call": {
                 Hub.Call c = new Hub.Call();
-                c.who = "Mamá";
-                c.app = "WhatsApp";
-                c.pkg = "demo";
-                c.ringing = true;
+                c.who = "Mamá"; c.app = "WhatsApp"; c.pkg = "com.whatsapp"; c.ringing = true;
                 Hub.call = c;
                 refresh();
                 break;
@@ -259,36 +390,106 @@ public class IslandView extends View {
             case "noring": flash("noring", null, 2400); break;
             case "dndOn": flash("nocheOn", null, 2400); break;
             case "dndOff": flash("nocheOff", null, 2400); break;
-            case "bt": flash("btOn", "Mis AirPods", 3000); break;
-            case "btOff": flash("btOff", "Mis AirPods", 2400); break;
+            case "bt": flash("bt", "JBL Flip 5", 3000); break;
+            case "buds": flash("buds", "AirPods 4", 90, true, 4000); break;
+            case "budsLow": flash("buds", "AirPods 4", 10, true, 4000); break;
+            case "btOff": flash("btOff", "AirPods 4", 2400); break;
             case "charge": flash("carga", null, 2800); break;
+            case "batlow": flash("batlow", null, 19, true, 3500); break;
+            case "torch": flash("torch", null, 2400); break;
             case "timer": {
                 Hub.Timer t = new Hub.Timer();
-                t.key = "demo";
-                t.end = now + 10500;
+                t.key = "demo"; t.end = now + 10500;
                 Hub.timer = t;
+                peek("timer", 5000);
+                break;
+            }
+            case "stopwatch": {
+                Hub.Live l = new Hub.Live();
+                l.kind = "clock"; l.key = "demo"; l.pkg = "com.android.deskclock"; l.title = "Cronómetro";
+                l.hasChrono = true; l.chrono = now; l.a1t = "Pausar"; l.a2t = "Vuelta";
+                Hub.live = l;
+                peek("live", 5000);
+                break;
+            }
+            case "nav": {
+                Hub.Live l = new Hub.Live();
+                l.kind = "nav"; l.key = "demo"; l.pkg = "com.google.android.apps.maps";
+                l.title = "300 m"; l.text = "Gira a la derecha en Calle 72"; l.sub = "12 min · 4,2 km";
+                Hub.live = l;
+                peek("live", 5000);
+                break;
+            }
+            case "score": {
+                Hub.Live l = new Hub.Live();
+                l.kind = "lv"; l.key = "demo"; l.pkg = "com.android.chrome";
+                l.title = "Real Madrid 2 - 1 Barcelona"; l.text = "Descanso · 45'";
+                Hub.live = l;
+                peek("live", 5000);
+                break;
+            }
+            case "ride": {
+                Hub.Live l = new Hub.Live();
+                l.kind = "lv"; l.key = "demo"; l.pkg = "com.android.chrome";
+                l.title = "Tu conductor llega en 3 min"; l.text = "Toyota blanco · ABC123"; l.prog = 70; l.max = 100;
+                Hub.live = l;
+                peek("live", 5000);
+                break;
+            }
+            case "rec": {
+                Hub.Live l = new Hub.Live();
+                l.kind = "rec"; l.key = "demo"; l.pkg = "com.android.soundrecorder"; l.title = "Grabando";
+                l.hasChrono = true; l.chrono = now; l.a1t = "Pausar"; l.a2t = "Detener";
+                Hub.live = l;
+                Hub.recStart = now;
+                peek("rec", 5000);
+                postDelayed(() -> { Hub.live = null; Hub.recStart = 0; Hub.lastRecPkg = "com.android.soundrecorder"; flash("recSaved", null, 4000); }, 12000);
+                break;
+            }
+            case "alarm": {
+                Hub.Live l = new Hub.Live();
+                l.kind = "alarm"; l.key = "demo"; l.title = "7:00"; l.text = "Despertador";
+                l.a1t = "Posponer"; l.a2t = "Descartar";
+                Hub.alarm = l;
                 refresh();
+                break;
+            }
+            case "noti": {
+                Hub.Noti n = new Hub.Noti();
+                n.key = "demo"; n.pkg = "com.android.chrome"; n.app = "Snapchat"; n.title = "Carlos";
+                n.text = "¡Ey! ¿Vienes esta tarde al partido? Llevo el balón nuevo y los demás ya están allí.";
+                showNoti(n);
+                break;
+            }
+            case "wallet": wallet(true, "Pago de 12.500 $ en Burger King"); break;
+            case "walletFail": wallet(false, "Pago rechazado"); break;
+            case "face": {
+                Hub.locked = true; refresh();
+                boolean was = p.fFace; p.fFace = true; faceScan(); p.fFace = was;
+                postDelayed(() -> { if (faceOk()) postDelayed(() -> { Hub.locked = false; refresh(); }, 1100); }, 1800);
                 break;
             }
             case "lock": {
-                Hub.locked = true;
-                Hub.unlocking = false;
-                refresh();
-                postDelayed(() -> { Hub.unlocking = true; refresh(); }, 2200);
-                postDelayed(() -> { Hub.locked = false; Hub.unlocking = false; refresh(); }, 3000);
+                Hub.locked = true; Hub.unlocking = false; refresh();
+                postDelayed(() -> { Hub.unlocking = true; refresh(); }, 8000);
+                postDelayed(() -> { Hub.locked = false; Hub.unlocking = false; refresh(); }, 8800);
                 break;
             }
             case "clear":
-                Hub.music = null; Hub.call = null; Hub.timer = null; expanded = null;
+                Hub.music = null; Hub.call = null; Hub.timer = null; Hub.live = null; Hub.alarm = null;
+                Hub.recStart = 0; expanded = null; noti = null; trans = null; face = 0;
                 refresh();
                 break;
         }
     }
 
+    // ================================================================== botones
+
     void act(String id) {
         Hub.Music m = Hub.music;
         Hub.Call c = Hub.call;
         Hub.Timer t = Hub.timer;
+        Hub.Live lv = Hub.live, al = Hub.alarm;
         try {
             switch (id) {
                 case "pp":
@@ -302,37 +503,69 @@ public class IslandView extends View {
                     m.playing = !m.playing;
                     break;
                 case "next":
-                    if (m != null && m.ctl != null) m.ctl.getTransportControls().skipToNext();
-                    else if (m != null) { m.position = 0; m.updateTime = SystemClock.elapsedRealtime(); }
-                    break;
                 case "prev":
-                    if (m != null && m.ctl != null) m.ctl.getTransportControls().skipToPrevious();
-                    else if (m != null) { m.position = 0; m.updateTime = SystemClock.elapsedRealtime(); }
+                    if (m != null && m.ctl != null) {
+                        if ("next".equals(id)) m.ctl.getTransportControls().skipToNext();
+                        else m.ctl.getTransportControls().skipToPrevious();
+                    } else if (m != null) { m.position = 0; m.updateTime = SystemClock.elapsedRealtime(); }
                     break;
                 case "si":
                     if (c == null) break;
-                    if (c.answer != null) send(c.answer);
+                    send(c.answer);
                     c.ringing = false;
                     c.start = System.currentTimeMillis();
-                    expanded = null;
+                    expanded = "call";
+                    autoOpen = true;
+                    removeCallbacks(autoClose);
+                    postDelayed(autoClose, 5000);
                     break;
                 case "no":
                     if (c == null) break;
-                    if (c.decline != null) send(c.decline);
+                    send(c.decline);
                     Hub.call = null;
                     expanded = null;
                     break;
                 case "tpp":
                     if (t == null) break;
-                    if (t.pause != null) send(t.pause);
+                    send(t.pause);
                     if (t.running) { t.left = t.remaining(); t.running = false; }
                     else { t.end = System.currentTimeMillis() + t.left; t.running = true; }
                     break;
                 case "tx":
                     if (t == null) break;
-                    if (t.cancel != null) send(t.cancel);
+                    send(t.cancel);
                     Hub.timer = null;
                     expanded = null;
+                    break;
+                case "l1":
+                    if (lv != null) send(lv.a1);
+                    if (lv != null && lv.a1 == null && "clock".equals(lv.kind) && lv.hasChrono) {
+                        // demostración: pausar/seguir
+                        lv.a1t = "Pausar".equals(lv.a1t) ? "Seguir" : "Pausar";
+                    }
+                    break;
+                case "l2":
+                    if (lv != null) send(lv.a2);
+                    break;
+                case "lOpen":
+                    if (lv != null) { if (lv.open != null) send(lv.open); else launch(lv.pkg); }
+                    expanded = null;
+                    break;
+                case "al1":
+                    if (al != null) send(al.a1);
+                    Hub.alarm = null;
+                    break;
+                case "al2":
+                    if (al != null) send(al.a2);
+                    Hub.alarm = null;
+                    break;
+                case "nOpen":
+                    if (noti != null) send(noti.open);
+                    noti = null; notiFull = false;
+                    break;
+                case "nDel":
+                    if (noti != null) NotiService.dismiss(noti.key);
+                    noti = null; notiFull = false;
                     break;
             }
         } catch (Exception ignored) {
@@ -342,10 +575,51 @@ public class IslandView extends View {
     }
 
     static void send(PendingIntent pi) {
+        if (pi == null) return;
         try { pi.send(); } catch (Exception ignored) { }
     }
 
-    // ------------------------------------------------------------------ toques
+    /** Doble toque: abre la app de lo que se está mostrando. */
+    void openApp() {
+        Context c = getContext();
+        try {
+            if (key.startsWith("m") || "disc".equals(key)) {
+                Hub.Music m = Hub.music;
+                if (m != null && m.ctl != null && m.ctl.getSessionActivity() != null) { send(m.ctl.getSessionActivity()); }
+                else if (m != null) launch(m.ctl != null ? m.ctl.getPackageName() : m.pkg);
+            } else if (key.startsWith("c")) {
+                if (Hub.call != null) { if (Hub.call.open != null) send(Hub.call.open); else launch(Hub.call.pkg); }
+            } else if ("rc".equals(key) || "rx".equals(key) || key.startsWith("nav") || key.startsWith("sw") || key.startsWith("lv")) {
+                Hub.Live l = Hub.live;
+                if (l != null) { if (l.open != null) send(l.open); else launch(l.pkg); }
+            } else if (key.startsWith("t")) {
+                Hub.Timer t = Hub.timer;
+                if (t != null && t.open != null) send(t.open);
+                else {
+                    Intent i = new Intent(AlarmClock.ACTION_SHOW_TIMERS);
+                    i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    c.startActivity(i);
+                }
+            } else if ("np".equals(key) || "nf".equals(key)) {
+                if (noti != null) send(noti.open);
+                noti = null;
+            }
+        } catch (Exception ignored) {
+        }
+        expanded = null;
+        autoOpen = false;
+        refresh();
+    }
+
+    void launch(String pkg) {
+        if (pkg == null || pkg.isEmpty()) return;
+        Intent i = getContext().getPackageManager().getLaunchIntentForPackage(pkg);
+        if (i == null) return;
+        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        try { getContext().startActivity(i); } catch (Exception ignored) { }
+    }
+
+    // ================================================================== toques
 
     float downX, downY, dragCx, dragTop;
     boolean moved;
@@ -355,7 +629,7 @@ public class IslandView extends View {
         float x = e.getRawX(), y = e.getRawY();
         switch (e.getActionMasked()) {
             case MotionEvent.ACTION_OUTSIDE:
-                collapse();
+                if (!ringing() && !alarmOn()) collapse();
                 return true;
             case MotionEvent.ACTION_DOWN:
                 downX = x; downY = y; moved = false;
@@ -363,60 +637,76 @@ public class IslandView extends View {
                 return true;
             case MotionEvent.ACTION_MOVE:
                 if (Math.abs(x - downX) + Math.abs(y - downY) > 8 * dp) moved = true;
-                if (edit && moved && "idle".equals(geom)) {
+                if (edit && moved && "idle".equals(key)) {
                     float sw = screenW();
-                    float ncx = Math.max(aw / 2 + 4 * dp, Math.min(sw - aw / 2 - 4 * dp, dragCx + (x - downX)));
-                    float ntop = Math.max(0, Math.min(300 * dp, dragTop + (y - downY)));
-                    p.cx = ncx / dp;
-                    p.top = ntop / dp;
+                    p.cx = Math.max(aw / 2 + 4 * dp, Math.min(sw - aw / 2 - 4 * dp, dragCx + (x - downX))) / dp;
+                    p.top = Math.max(0, Math.min(300 * dp, dragTop + (y - downY))) / dp;
                     fitWindow(false);
                     invalidate();
-                } else if (!edit && moved && (y - downY) > 30 * dp && "idle".equals(geom) == false && expanded == null) {
-                    // deslizar hacia abajo sobre la isla la abre
-                    String pr = primary();
-                    if ("music".equals(pr) || "timer".equals(pr) || ("call".equals(pr) && !Hub.call.ringing)) {
-                        expanded = pr;
-                        refresh();
-                    }
                 }
                 return true;
             case MotionEvent.ACTION_UP:
-                if (edit && moved) {
-                    Prefs.savePos(getContext(), p.cx, p.top);
-                    return true;
-                }
+                if (edit && moved) { Prefs.savePos(getContext(), p.cx, p.top); return true; }
                 if (!moved) tap(x, y);
+                else if (y - downY > 30 * dp && !big) openBig();   // deslizar hacia abajo = abrir
                 return true;
         }
         return super.onTouchEvent(e);
     }
 
+    void openBig() {
+        String pr = primary();
+        if (pr == null || "lock".equals(pr) && Hub.music == null) return;
+        if ("lock".equals(pr)) pr = "disc";
+        if ("call".equals(pr) && Hub.call.ringing) return;
+        expanded = pr;
+        autoOpen = false;
+        refresh();
+    }
+
     void tap(float x, float y) {
+        long now = SystemClock.uptimeMillis();
+        boolean dbl = now - lastTap < 330;
+        lastTap = dbl ? 0 : now;
+
         for (Btn b : btns) {
             RectF hit = new RectF(b.r);
             hit.inset(-6 * dp, -6 * dp);
             if (hit.contains(x, y)) { act(b.id); return; }
         }
+        if (dbl && !"idle".equals(key) && !"lk".equals(key)) { openApp(); return; }
+
         if (secondary != null && bubbleRect(rectFor(aw, ah)).contains(x, y)) {
-            expanded = secondary;
+            expanded = ("lk".equals(key) && "music".equals(secondary)) ? "disc" : secondary;
+            autoOpen = false;
+            haptic();
             refresh();
             return;
         }
-        if (trans != null) return;
-        if (expanded != null) { collapse(); return; }
+        if ("recSaved".equals(trans)) { launch(Hub.lastRecPkg); trans = null; refresh(); return; }
+        if (trans != null || face != 0) return;
+        if ("np".equals(key)) { notiFull = true; removeCallbacks(notiEnd); haptic(); refresh(); return; }
+        if (big) {
+            if (autoOpen) { autoOpen = false; removeCallbacks(autoClose); return; } // tocarlo lo deja abierto
+            if (!ringing() && !alarmOn()) collapse();
+            return;
+        }
         String pr = primary();
-        if ("music".equals(pr) || "timer".equals(pr) || ("call".equals(pr) && !Hub.call.ringing)) {
+        if (pr != null && !"lock".equals(pr)) {
             expanded = pr;
-            performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
+            autoOpen = false;
+            haptic();
             refresh();
         } else {
-            bounceAt = SystemClock.uptimeMillis();
-            performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
+            bounceAt = now;
+            haptic();
             invalidate();
         }
     }
 
-    // ------------------------------------------------------------------ dibujo
+    void haptic() { performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY); }
+
+    // ================================================================== dibujo
 
     @Override
     protected void onDraw(Canvas c) {
@@ -425,7 +715,6 @@ public class IslandView extends View {
         lastNs = ns;
         long now = SystemClock.uptimeMillis();
 
-        // ¿se acabó el temporizador?
         Hub.Timer tm = Hub.timer;
         if (tm != null && tm.running && tm.remaining() <= 0) {
             Hub.timer = null;
@@ -433,13 +722,12 @@ public class IslandView extends View {
         }
 
         if (animating) {
-            float k = 260f, damp = 2f * (float) Math.sqrt(k) * 0.62f;
-            vw += (k * (tw - aw) - damp * vw) * dt;
-            aw += vw * dt;
-            vh += (k * (th - ah) - damp * vh) * dt;
-            ah += vh * dt;
+            float k = 240f, damp = 2f * (float) Math.sqrt(k) * 0.64f;
+            vw += (k * (tw - aw) - damp * vw) * dt; aw += vw * dt;
+            vh += (k * (th - ah) - damp * vh) * dt; ah += vh * dt;
+            rad += (trad - rad) * Math.min(1, dt * 14);
             if (Math.abs(tw - aw) < 0.5f && Math.abs(th - ah) < 0.5f && Math.abs(vw) < 8 && Math.abs(vh) < 8) {
-                aw = tw; ah = th; vw = 0; vh = 0;
+                aw = tw; ah = th; vw = 0; vh = 0; rad = trad;
                 animating = false;
                 fitWindow(false);
             }
@@ -455,30 +743,31 @@ public class IslandView extends View {
             c.scale(s, s, r.centerX(), r.centerY());
         }
 
-        float rad = Math.min(ah / 2f, ("music".equals(geom) ? 46 : 42) * dp);
+        float rr = Math.min(rad, Math.min(ah, aw) / 2f);
         if (p.bw > 0) {
             border.setColor(p.bc);
             border.setStrokeWidth(p.bw * dp);
             RectF br = new RectF(r);
             br.inset(-p.bw * dp / 2f, -p.bw * dp / 2f);
-            c.drawRoundRect(br, rad + p.bw * dp / 2f, rad + p.bw * dp / 2f, border);
+            c.drawRoundRect(br, rr + p.bw * dp / 2f, rr + p.bw * dp / 2f, border);
         }
-        c.drawRoundRect(r, rad, rad, bg);
+        c.drawRoundRect(r, rr, rr, bg);
         if (edit) {
             RectF er = new RectF(r);
             er.inset(-4 * dp, -4 * dp);
-            c.drawRoundRect(er, rad + 4 * dp, rad + 4 * dp, dash);
+            c.drawRoundRect(er, rr + 4 * dp, rr + 4 * dp, dash);
         }
 
         float alpha = Math.max(0, Math.min(1, (now - keyAt - 110) / 240f));
         btns.clear();
-        if (!"idle".equals(geom) && alpha > 0) {
+        if (!"idle".equals(key) && alpha > 0) {
             c.save();
             Path clip = new Path();
-            clip.addRoundRect(r, rad, rad, Path.Direction.CW);
+            clip.addRoundRect(r, rr, rr, Path.Direction.CW);
             c.clipPath(clip);
             int sl = c.saveLayerAlpha(r, (int) (alpha * 255));
-            content(c, r, now);
+            if (big) drawBig(c, r, now);
+            else drawCompact(c, r, now);
             c.restoreToCount(sl);
             c.restore();
         }
@@ -486,174 +775,264 @@ public class IslandView extends View {
         if (secondary != null && !animating) {
             RectF b = bubbleRect(r);
             c.drawOval(b, bg);
-            float is = b.height() * 0.62f;
-            if ("timer".equals(secondary)) Icons.timer(c, b.centerX(), b.centerY(), is, ORANGE);
-            else musicIcon(c, b.centerX(), b.centerY(), is, now);
+            float is = b.height() * 0.66f;
+            switch (secondary) {
+                case "timer": Icons.timer(c, b.centerX(), b.centerY(), is, ORANGE); break;
+                case "rec": Icons.mic(c, b.centerX(), b.centerY(), is, RED); break;
+                case "live": appIcon(c, b.centerX(), b.centerY(), is, Hub.live == null ? null : Hub.live.pkg); break;
+                default: disc(c, b.centerX(), b.centerY(), is, now); break;
+            }
         }
         c.restore();
 
-        if (animating || !"idle".equals(geom) || alpha < 1 || (bt >= 0 && bt < 1)) postInvalidateOnAnimation();
+        if (animating || !"idle".equals(key) || alpha < 1 || (bt >= 0 && bt < 1) || secondary != null)
+            postInvalidateOnAnimation();
     }
 
-    void content(Canvas c, RectF r, long now) {
-        float H = r.height();
-        float pad = p.h * dp * 0.32f;
-        float lx = r.left + pad, rx = r.right - pad, cy = r.centerY();
-        float is = p.h * dp * 0.62f;
-        float ts = p.h * dp * 0.42f;
-        txt.setTextSize(ts);
-        float t = (now - transAt) / 1000f;
-        float shake = t < 1.5f ? (float) (Math.sin(t * 22) * 18 * (1 - t / 1.5f)) : 0;
-        float rise = t < 0.7f ? (float) Math.pow(1 - t / 0.7f, 3) * is * 0.9f : 0;
+    // ------------------------------------------------------------------ modo pequeño
+    // Cada lado es una lista de "piezas". Lo de la izquierda empieza en el borde izquierdo,
+    // lo de la derecha acaba en el borde derecho, y el centro (tu isla) queda libre para la cámara.
 
+    interface Part { float w(); void draw(Canvas c, float x, float cy, long now); }
+
+    float is() { return H() * 0.62f; }
+
+    float ts() { return H() * 0.42f; }
+
+    Part icon(float s, IconDraw d) {
+        return new Part() {
+            public float w() { return s; }
+            public void draw(Canvas c, float x, float cy, long now) { d.d(c, x + s / 2, cy, s, now); }
+        };
+    }
+
+    interface IconDraw { void d(Canvas c, float cx, float cy, float s, long now); }
+
+    Part text(String s, int color) {
+        txt.setTypeface(bold);
+        txt.setTextSize(ts());
+        String e = TextUtils.ellipsize(s == null ? "" : s, txt, 118 * dp, TextUtils.TruncateAt.END).toString();
+        float w = txt.measureText(e);
+        return new Part() {
+            public float w() { return w; }
+            public void draw(Canvas c, float x, float cy, long now) {
+                txt.setTypeface(bold); txt.setTextSize(ts());
+                left(c, e, x, cy, color);
+            }
+        };
+    }
+
+    Part liveText(java.util.concurrent.Callable<String> f, String sample, int color) {
+        txt.setTypeface(bold);
+        txt.setTextSize(ts());
+        float w = txt.measureText(sample);
+        return new Part() {
+            public float w() { return w; }
+            public void draw(Canvas c, float x, float cy, long now) {
+                String s;
+                try { s = f.call(); } catch (Exception e) { s = ""; }
+                txt.setTypeface(bold); txt.setTextSize(ts());
+                txt.setColor(color);
+                txt.setTextAlign(Paint.Align.RIGHT);
+                c.drawText(s, x + w, cy + txt.getTextSize() * 0.35f, txt);
+                txt.setTextAlign(Paint.Align.LEFT);
+            }
+        };
+    }
+
+    Part wave(int color, boolean on, int n) {
+        float bw = 2.2f * dp, gap = 1.8f * dp;
+        return new Part() {
+            public float w() { return n * bw + (n - 1) * gap; }
+            public void draw(Canvas c, float x, float cy, long now) { drawWave(c, x, cy, H() * 0.58f, color, on, n, now); }
+        };
+    }
+
+    Part gap(float d) {
+        return new Part() {
+            public float w() { return d * dp; }
+            public void draw(Canvas c, float x, float cy, long now) { }
+        };
+    }
+
+    float sum(Part[] ps) { float s = 0; for (Part q : ps) s += q.w(); return s; }
+
+    Part[][] parts() {
+        float s = is();
+        Hub.Music m = Hub.music;
+        float t = (SystemClock.uptimeMillis() - transAt) / 1000f;
         switch (key) {
-            case "t:ring":
-                Icons.bell(c, lx + is / 2, cy, is, WHITE, shake);
-                right(c, "Ring ring!", rx, cy, WHITE);
-                break;
-            case "t:noring":
-                Icons.bellOff(c, lx + is / 2, cy, is, shake);
-                right(c, "No ring", rx, cy, 0xFFFF453A);
-                break;
-            case "t:nocheOn":
-                Icons.moon(c, lx + is / 2, cy + rise, is);
-                right(c, "SHHH…", rx, cy, PURPLE);
-                break;
-            case "t:nocheOff":
-                Icons.sun(c, lx + is / 2, cy + rise, is, t * 60);
-                right(c, "BZZZ! \uD83D\uDC1D", rx, cy, YELLOW);
-                break;
+            case "t:ring": return new Part[][]{{icon(s, (c, x, y, z, n) -> Icons.bell(c, x, y, z, WHITE, shake(n)))}, {text("Ring ring!", WHITE)}};
+            case "t:noring": return new Part[][]{{icon(s, (c, x, y, z, n) -> Icons.bellOff(c, x, y, z, shake(n)))}, {text("No ring", 0xFFFF453A)}};
+            case "t:nocheOn": return new Part[][]{{icon(s, (c, x, y, z, n) -> Icons.moon(c, x, y + rise(n, z), z))}, {text("SHHH…", PURPLE)}};
+            case "t:nocheOff": return new Part[][]{{icon(s, (c, x, y, z, n) -> Icons.sun(c, x, y + rise(n, z), z, (n - transAt) * 0.06f))}, {text("BZZZ! \uD83D\uDC1D", YELLOW)}};
             case "t:carga": {
                 int pct = battery();
-                Icons.bolt(c, lx + is / 2, cy, is, GREEN);
-                left(c, "Cargando", lx + is + 6 * dp, cy, WHITE);
-                float bwid = Icons.batteryWidth(is);
-                Icons.battery(c, rx - bwid, cy, is, pct, GREEN);
-                right(c, pct + "%", rx - bwid - 6 * dp, cy, GREEN);
-                break;
+                int col = pct <= 20 ? RED : GREEN;
+                return new Part[][]{{icon(s, (c, x, y, z, n) -> Icons.bolt(c, x, y, z, col)), gap(5), text("Cargando", WHITE)},
+                        {text(pct + "%", col), gap(5), batteryPart(pct, col)}};
             }
-            case "t:btOn": {
-                Icons.bluetooth(c, lx + is / 2, cy + rise, is, true);
-                txt.setTextSize(ts);
-                float statusW = txt.measureText("Conectado");
-                float avail = rx - statusW - 12 * dp - (lx + is + 7 * dp);
-                left(c, ell(transText == null ? "Bluetooth" : transText, avail), lx + is + 7 * dp, cy, WHITE);
-                right(c, "Conectado", rx, cy, BLUE);
-                break;
+            case "t:batlow": {
+                int pct = transNum;
+                return new Part[][]{{batteryPart(pct, RED)}, {text(pct + "%", RED)}};
             }
-            case "t:btOff":
-                Icons.bluetooth(c, lx + is / 2, cy, is, false);
-                right(c, "Desconectado", rx, cy, GRAY);
-                break;
-            case "t:tiempo":
-                c.save();
-                c.rotate(shake, lx + is / 2, cy);
-                Icons.timer(c, lx + is / 2, cy, is, ORANGE);
-                c.restore();
-                right(c, "¡Tiempo!", rx, cy, ORANGE);
-                break;
+            case "t:bt": return new Part[][]{{icon(s, (c, x, y, z, n) -> Icons.bluetooth(c, x, y + rise(n, z), z, true)), gap(6), text(transText, WHITE)}, {text("Conectado", BLUE)}};
+            case "t:buds": {
+                int lvl = transNum;
+                int col = lvl >= 0 && lvl <= 10 ? RED : GREEN;
+                Part[] right = lvl >= 0
+                        ? new Part[]{text(lvl + "%", col), gap(5), icon(s, (c, x, y, z, n) -> ring(c, x, y, z, lvl, col))}
+                        : new Part[]{text("Conectado", GREEN)};
+                return new Part[][]{{icon(s, (c, x, y, z, n) -> Icons.buds(c, x, y + rise(n, z), z, WHITE))}, right};
+            }
+            case "t:btOff": return new Part[][]{{icon(s, (c, x, y, z, n) -> Icons.bluetooth(c, x, y, z, false))}, {text("Desconectado", GRAY)}};
+            case "t:tiempo": return new Part[][]{{icon(s, (c, x, y, z, n) -> { c.save(); c.rotate(shake(n), x, y); Icons.timer(c, x, y, z, ORANGE); c.restore(); })}, {text("¡Tiempo!", ORANGE)}};
+            case "t:recSaved": return new Part[][]{{icon(s, (c, x, y, z, n) -> Icons.mic(c, x, y, z, WHITE))}, {text("Guardada · Escuchar", GREEN)}};
+            case "t:torchOff": return new Part[][]{{icon(s, (c, x, y, z, n) -> Icons.torch(c, x, y, z, GRAY))}, {text("Apagada", GRAY)}};
             case "mc": {
-                Hub.Music m = Hub.music;
                 if (m == null) break;
-                musicIcon(c, lx + is / 2, cy, is, now);
-                drawEq(c, rx, cy, H * 0.6f, p.bar, m.playing, now);
-                break;
+                Part l = m.whatsapp ? icon(s, (c, x, y, z, n) -> appIcon(c, x, y, z, m.pkg))
+                        : icon(s, (c, x, y, z, n) -> disc(c, x, y, z, n));
+                return new Part[][]{{l}, {wave(m.whatsapp ? GREEN : p.bar, m.playing, 7)}};
             }
-            case "tc": {
-                Hub.Timer tmr = Hub.timer;
-                if (tmr == null) break;
-                Icons.timer(c, lx + is / 2, cy, is, ORANGE);
-                right(c, fmt(tmr.remaining() + 999), rx, cy, ORANGE);
-                break;
+            case "tc": return new Part[][]{{icon(s, (c, x, y, z, n) -> Icons.timer(c, x, y, z, ORANGE))},
+                    {liveText(() -> Hub.timer == null ? "" : fmt(Hub.timer.remaining() + 999), "00:00", ORANGE)}};
+            case "cc": return new Part[][]{{icon(s * 0.9f, (c, x, y, z, n) -> Icons.phone(c, x, y, z, GREEN)), gap(4),
+                    liveText(() -> Hub.call == null ? "" : fmt(System.currentTimeMillis() - Hub.call.start), "00:00", GREEN)},
+                    {wave(GREEN, true, 7)}};
+            case "lk": return new Part[][]{{icon(s, (c, x, y, z, n) -> Icons.lock(c, x, y, z, unlockAt == 0 ? 0 : Math.min(1, (n - unlockAt) / 300f)))}, {}};
+            case "rc": return new Part[][]{{icon(s, (c, x, y, z, n) -> Icons.mic(c, x, y, z, RED)), gap(4),
+                    liveText(this::recTime, "00:00", RED)}, {wave(RED, true, 7)}};
+            case "nav": {
+                Hub.Live l = Hub.live;
+                if (l == null) break;
+                return new Part[][]{{icon(s, (c, x, y, z, n) -> appIcon(c, x, y, z, l.pkg))},
+                        {icon(s, (c, x, y, z, n) -> navArrow(c, x, y, z, l)), gap(4), text(l.title, WHITE)}};
             }
-            case "cc": {
-                Hub.Call call = Hub.call;
-                if (call == null) break;
-                Icons.phone(c, lx + is * 0.45f, cy, is * 0.9f, GREEN);
-                left(c, fmt(System.currentTimeMillis() - call.start), lx + is + 4 * dp, cy, GREEN);
-                drawEq(c, rx, cy, H * 0.6f, GREEN, true, now);
-                break;
+            case "sw": {
+                Hub.Live l = Hub.live;
+                if (l == null) break;
+                return new Part[][]{{icon(s, (c, x, y, z, n) -> Icons.stopwatch(c, x, y, z, ORANGE, (n % 60000) * 0.006f))},
+                        {liveText(l::clock, "00:00:0", ORANGE)}};
             }
-            case "lk": {
-                float open = unlockAt == 0 ? 0 : Math.min(1, (now - unlockAt) / 300f);
-                Icons.lock(c, lx + is / 2, cy, is, open);
-                break;
+            case "lv": {
+                Hub.Live l = Hub.live;
+                if (l == null) break;
+                return new Part[][]{{icon(s, (c, x, y, z, n) -> appIcon(c, x, y, z, l.pkg))}, {text(shortLive(l), WHITE)}};
             }
-            case "mx": drawMusicBig(c, r, now); break;
-            case "cr": drawCallRinging(c, r); break;
-            case "ca": drawCallActive(c, r); break;
-            case "tx": drawTimerBig(c, r); break;
+        }
+        return new Part[][]{{}, {}};
+    }
+
+    float sides() {
+        Part[][] ps = parts();
+        return Math.max(sum(ps[0]), sum(ps[1]));
+    }
+
+    void drawCompact(Canvas c, RectF r, long now) {
+        Part[][] ps = parts();
+        float cy = r.centerY();
+        float x = r.left + pad();
+        for (Part q : ps[0]) { q.draw(c, x, cy, now); x += q.w(); }
+        float xr = r.right - pad() - sum(ps[1]);
+        for (Part q : ps[1]) { q.draw(c, xr, cy, now); xr += q.w(); }
+    }
+
+    float shake(long now) {
+        float t = (now - transAt) / 1000f;
+        return t < 1.5f ? (float) (Math.sin(t * 22) * 18 * (1 - t / 1.5f)) : 0;
+    }
+
+    float rise(long now, float s) {
+        float t = (now - transAt) / 1000f;
+        return t < 0.7f ? (float) Math.pow(1 - t / 0.7f, 3) * s * 0.9f : 0;
+    }
+
+    Part batteryPart(int pct, int col) {
+        float h = is();
+        float w = Icons.batteryWidth(h);
+        return new Part() {
+            public float w() { return w; }
+            public void draw(Canvas c, float x, float cy, long now) { Icons.battery(c, x, cy, h, pct, col); }
+        };
+    }
+
+    String recTime() {
+        Hub.Live l = Hub.live;
+        if (l != null && "rec".equals(l.kind) && (l.hasChrono || Hub.recStart == 0)) return l.clock();
+        return Hub.recStart > 0 ? fmt(System.currentTimeMillis() - Hub.recStart) : "";
+    }
+
+    static String shortLive(Hub.Live l) {
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("\\d+\\s*[-–:]\\s*\\d+").matcher(l.title);
+        if (m.find()) return m.group().replace(" ", "");
+        if (l.prog >= 0 && l.max > 0) return (l.prog * 100 / l.max) + "%";
+        java.util.regex.Matcher t = java.util.regex.Pattern.compile("\\d+\\s*min").matcher(l.title + " " + l.text);
+        if (t.find()) return t.group();
+        return l.title;
+    }
+
+    // ------------------------------------------------------------------ modo grande
+
+    /** Zona de contenido: debajo de la cámara. */
+    RectF area(RectF r) {
+        return new RectF(r.left + 18 * dp, r.top + head(), r.right - 18 * dp, r.bottom - 12 * dp);
+    }
+
+    void drawBig(Canvas c, RectF r, long now) {
+        RectF a = area(r);
+        switch (key) {
+            case "mx": drawMusic(c, a, now); break;
+            case "disc": drawDisc(c, r, now); break;
+            case "cr": drawCall(c, a, true); break;
+            case "ca": drawCall(c, a, false); break;
+            case "alx": drawAlarm(c, a, now); break;
+            case "tx": drawTimer(c, a); break;
+            case "swx": drawStopwatch(c, a, now); break;
+            case "rx": drawRec(c, a, now); break;
+            case "navx": drawNav(c, a); break;
+            case "lvx": drawLive(c, a); break;
+            case "np": drawNotiPreview(c, a); break;
+            case "nf": drawNotiFull(c, a); break;
+            case "t:torch": drawTorch(c, r, now); break;
+            case "t:wallet": drawWallet(c, a, now); break;
+            case "face": case "faceok": drawFace(c, r, now); break;
         }
     }
 
-    // ---------- piezas
-
-    void musicIcon(Canvas c, float cx, float cy, float s, long now) {
-        Hub.Music m = Hub.music;
-        float k = (m != null && m.playing) ? 1f - 0.06f * (0.5f + 0.5f * (float) Math.sin(now / 1000f * 5.2f)) : 1f;
-        float hs = s * k / 2f;
-        RectF d = new RectF(cx - hs, cy - hs, cx + hs, cy + hs);
-        art(c, d, s * 0.18f, m == null ? null : m.art);
-    }
-
-    void art(Canvas c, RectF d, float rad, Bitmap b) {
-        c.save();
-        Path pth = new Path();
-        pth.addRoundRect(d, rad, rad, Path.Direction.CW);
-        c.clipPath(pth);
-        if (b != null && !b.isRecycled()) {
-            c.drawBitmap(b, null, d, bmp);
-        } else {
-            fill.setShader(new LinearGradient(d.left, d.top, d.right, d.bottom,
-                    new int[]{0xFFFF375F, 0xFFFF2D55, PURPLE}, null, Shader.TileMode.CLAMP));
-            c.drawRect(d, fill);
-            fill.setShader(null);
-            Icons.note(c, d.centerX(), d.centerY(), d.width() * 0.68f, WHITE);
-        }
-        c.restore();
-    }
-
-    void drawEq(Canvas c, float right, float cy, float h, int color, boolean on, long now) {
-        float bw = 3 * dp, gap = 2 * dp, t = now / 1000f;
-        float[] fr = {5.5f, 9f, 7f, 10.5f, 8f};
-        fill.setColor(on ? color : 0xFF7C7C80);
-        for (int i = 0; i < 5; i++) {
-            float ph = 0.5f + 0.5f * (float) Math.sin(t * fr[i] * (on ? 1f : 0.3f) + i * 1.3f);
-            float hh = on ? h * (0.2f + 0.8f * ph) : h * (0.15f + 0.3f * ph);
-            float x = right - (5 - i) * (bw + gap) + gap;
-            c.drawRoundRect(new RectF(x, cy - hh / 2, x + bw, cy + hh / 2), bw / 2, bw / 2, fill);
-        }
-    }
-
-    void drawMusicBig(Canvas c, RectF r, long now) {
+    void drawMusic(Canvas c, RectF a, long now) {
         Hub.Music m = Hub.music;
         if (m == null) return;
-        float L = r.left + 20 * dp, R = r.right - 20 * dp, T = r.top + 18 * dp;
-        art(c, new RectF(L, T, L + 52 * dp, T + 52 * dp), 12 * dp, m.art);
-        float tx = L + 64 * dp, eqW = 23 * dp;
-        txt.setTextSize(15 * dp);
-        left(c, ell(m.title, R - eqW - 10 * dp - tx), tx, T + 17 * dp, WHITE);
-        txt.setTextSize(13 * dp);
-        left(c, ell(m.artist, R - eqW - 10 * dp - tx), tx, T + 37 * dp, GRAY);
-        drawEq(c, R, T + 26 * dp, 20 * dp, p.bar, m.playing, now);
+        float y0 = a.top, L = a.left, R = a.right;
+        RectF art = new RectF(L, y0, L + 54 * dp, y0 + 54 * dp);
+        if (m.whatsapp) {
+            if (m.art != null) circleBitmap(c, art, m.art);
+            else appIcon(c, art.centerX(), art.centerY(), art.width(), m.pkg);
+        } else {
+            artSquare(c, art, 12 * dp, m.art);
+        }
+        float tx = L + 66 * dp, waveW = 7 * 4 * dp;
+        txt.setTypeface(bold); txt.setTextSize(15.5f * dp);
+        left(c, ell(m.title, R - waveW - 12 * dp - tx), tx, y0 + 18 * dp, WHITE);
+        txt.setTypeface(regular); txt.setTextSize(13 * dp);
+        left(c, ell(m.whatsapp ? "Escuchando audio" : m.artist, R - waveW - 12 * dp - tx), tx, y0 + 38 * dp, GRAY);
+        drawWave(c, R - waveW, y0 + 27 * dp, 22 * dp, m.whatsapp ? GREEN : p.bar, m.playing, 7, now);
 
         long pos = m.now();
-        float py = T + 76 * dp;
-        txt.setTextSize(11 * dp);
+        float py = y0 + 78 * dp;
+        txt.setTypeface(bold); txt.setTextSize(11 * dp);
         left(c, fmt(pos), L, py, GRAY);
         right(c, m.duration > 0 ? "-" + fmt(m.duration - pos) : "", R, py, GRAY);
-        float bl = L + 38 * dp, br = R - 42 * dp;
-        fill.setColor(DARK);
+        float bl = L + 40 * dp, br = R - 44 * dp;
+        fill.setColor(0xFF3A3A3C);
         c.drawRoundRect(new RectF(bl, py - 2.5f * dp, br, py + 2.5f * dp), 3 * dp, 3 * dp, fill);
         if (m.duration > 0) {
             fill.setColor(WHITE);
             c.drawRoundRect(new RectF(bl, py - 2.5f * dp, bl + (br - bl) * Math.min(1f, pos / (float) m.duration), py + 2.5f * dp), 3 * dp, 3 * dp, fill);
         }
-
-        float cy = T + 118 * dp, cx = r.centerX();
+        float cy = y0 + 112 * dp, cx = (L + R) / 2;
         Icons.prev(c, cx - 80 * dp, cy, 26 * dp);
-        if (m.playing) Icons.pause(c, cx, cy, 34 * dp, WHITE);
-        else Icons.play(c, cx, cy, 34 * dp, WHITE);
+        if (m.playing) Icons.pause(c, cx, cy, 34 * dp, WHITE); else Icons.play(c, cx, cy, 34 * dp, WHITE);
         Icons.next(c, cx + 80 * dp, cy, 26 * dp);
         float b = 26 * dp;
         btns.add(new Btn(new RectF(cx - 80 * dp - b, cy - b, cx - 80 * dp + b, cy + b), "prev"));
@@ -661,104 +1040,466 @@ public class IslandView extends View {
         btns.add(new Btn(new RectF(cx + 80 * dp - b, cy - b, cx + 80 * dp + b, cy + b), "next"));
     }
 
-    void avatar(Canvas c, float cx, float cy, float s, Hub.Call call) {
-        RectF d = new RectF(cx - s / 2, cy - s / 2, cx + s / 2, cy + s / 2);
-        if (call.avatar != null && !call.avatar.isRecycled()) {
-            c.save();
-            Path pth = new Path();
-            pth.addOval(d, Path.Direction.CW);
-            c.clipPath(pth);
-            c.drawBitmap(call.avatar, null, d, bmp);
-            c.restore();
-        } else {
-            fill.setShader(new LinearGradient(d.left, d.top, d.right, d.bottom, 0xFF8E8E93, 0xFF48484A, Shader.TileMode.CLAMP));
-            c.drawOval(d, fill);
-            fill.setShader(null);
-            txt.setTextSize(s * 0.42f);
-            txt.setTextAlign(Paint.Align.CENTER);
-            txt.setColor(WHITE);
-            String ini = call.who.isEmpty() ? "?" : call.who.substring(0, 1).toUpperCase();
-            c.drawText(ini, cx, cy + s * 0.15f, txt);
-            txt.setTextAlign(Paint.Align.LEFT);
+    /** Reproductor redondo (solo con el móvil bloqueado). */
+    void drawDisc(Canvas c, RectF r, long now) {
+        Hub.Music m = Hub.music;
+        if (m == null) return;
+        float cx = r.centerX(), cy = r.centerY() + 10 * dp, s = 96 * dp;
+        disc(c, cx, cy, s, now);
+        fill.setColor(0x99000000);
+        c.drawCircle(cx, cy, 22 * dp, fill);
+        if (m.playing) Icons.pause(c, cx, cy, 24 * dp, WHITE); else Icons.play(c, cx + 2 * dp, cy, 24 * dp, WHITE);
+        Icons.prev(c, cx - 70 * dp, cy, 22 * dp);
+        Icons.next(c, cx + 70 * dp, cy, 22 * dp);
+        float b = 24 * dp;
+        btns.add(new Btn(new RectF(cx - b, cy - b, cx + b, cy + b), "pp"));
+        btns.add(new Btn(new RectF(cx - 70 * dp - b, cy - b, cx - 70 * dp + b, cy + b), "prev"));
+        btns.add(new Btn(new RectF(cx + 70 * dp - b, cy - b, cx + 70 * dp + b, cy + b), "next"));
+        txt.setTypeface(bold); txt.setTextSize(11 * dp);
+        txt.setTextAlign(Paint.Align.CENTER);
+        txt.setColor(GRAY);
+        c.drawText(ell(m.title, 120 * dp), cx, cy + s / 2 + 18 * dp, txt);
+        txt.setTextAlign(Paint.Align.LEFT);
+    }
+
+    void drawCall(Canvas c, RectF a, boolean ringing) {
+        Hub.Call call = Hub.call;
+        if (call == null) return;
+        float cy = a.centerY(), rr = 26 * dp;
+        RectF av = new RectF(a.left, cy - 27 * dp, a.left + 54 * dp, cy + 27 * dp);
+        if (call.avatar != null) circleBitmap(c, av, call.avatar);
+        else initial(c, av, call.who);
+        float right = a.right;
+        if (ringing) {
+            float gx = right - rr;
+            circleBtn(c, gx, cy, rr, GREEN, "si");
+            Icons.phone(c, gx, cy, 24 * dp, WHITE);
+            right = gx - rr - 12 * dp;
+        }
+        float hx = right - rr;
+        circleBtn(c, hx, cy, rr, RED, "no");
+        Icons.hang(c, hx, cy, 24 * dp);
+        float tx = a.left + 66 * dp, avail = hx - rr - 8 * dp - tx;
+        boolean wa = call.pkg.contains("whatsapp");
+        txt.setTypeface(regular); txt.setTextSize(12.5f * dp);
+        String lab = ringing ? (wa ? "Llamada de WhatsApp" : "Llamada") : fmt(System.currentTimeMillis() - call.start);
+        left(c, ell(lab, avail), tx, cy - 10 * dp, wa || !ringing ? GREEN : GRAY);
+        txt.setTypeface(bold); txt.setTextSize(19 * dp);
+        left(c, ell(call.who, avail), tx, cy + 12 * dp, WHITE);
+    }
+
+    void drawAlarm(Canvas c, RectF a, long now) {
+        Hub.Live l = Hub.alarm;
+        if (l == null) return;
+        float cy = a.centerY();
+        fill.setColor(0xFF5A3A00);
+        c.drawCircle(a.left + 26 * dp, cy, 26 * dp, fill);
+        float rot = (float) Math.sin(now / 1000f * 20) * 14;
+        Icons.alarmBell(c, a.left + 26 * dp, cy, 28 * dp, ORANGE, rot);
+        float bx = a.right;
+        float w2 = pill(c, bx, cy, "Descartar", ORANGE, 0xFF000000, "al2");
+        float w1 = pill(c, bx - w2 - 8 * dp, cy, "Posponer", 0xFF3A3A3C, WHITE, "al1");
+        float tx = a.left + 64 * dp, avail = bx - w2 - w1 - 20 * dp - tx;
+        txt.setTypeface(regular); txt.setTextSize(12.5f * dp);
+        left(c, ell(l.text.isEmpty() ? "Alarma" : l.text, avail), tx, cy - 10 * dp, ORANGE);
+        txt.setTypeface(bold); txt.setTextSize(20 * dp);
+        left(c, ell(l.title, avail), tx, cy + 12 * dp, WHITE);
+    }
+
+    void drawTimer(Canvas c, RectF a) {
+        Hub.Timer t = Hub.timer;
+        if (t == null) return;
+        float cy = a.centerY(), rr = 23 * dp, L = a.left;
+        circleBtn(c, L + rr, cy, rr, 0xFF5A3A00, "tpp");
+        if (t.running) Icons.pause(c, L + rr, cy, 22 * dp, ORANGE); else Icons.play(c, L + rr + 1 * dp, cy, 22 * dp, ORANGE);
+        float xx = L + rr * 3 + 8 * dp;
+        circleBtn(c, xx, cy, rr, 0xFF3A3A3C, "tx");
+        Icons.x(c, xx, cy, 20 * dp);
+        txt.setTypeface(bold); txt.setTextSize(14 * dp);
+        left(c, "Temporizador", xx + rr + 12 * dp, cy, ORANGE);
+        txt.setTypeface(light); txt.setTextSize(38 * dp);
+        right(c, fmt(t.remaining() + 999), a.right, cy, ORANGE);
+    }
+
+    void drawStopwatch(Canvas c, RectF a, long now) {
+        Hub.Live l = Hub.live;
+        if (l == null) return;
+        float cy = a.centerY(), rr = 23 * dp, L = a.left;
+        circleBtn(c, L + rr, cy, rr, 0xFF5A3A00, "l1");
+        if ("Seguir".equals(l.a1t) || has(l.a1t, "inici", "start", "reanud", "segui", "contin"))
+            Icons.play(c, L + rr + 1 * dp, cy, 22 * dp, ORANGE);
+        else Icons.pause(c, L + rr, cy, 22 * dp, ORANGE);
+        float xx = L + rr * 3 + 8 * dp;
+        circleBtn(c, xx, cy, rr, 0xFF3A3A3C, "l2");
+        Icons.stopwatch(c, xx, cy, 22 * dp, WHITE, (now % 60000) * 0.006f);
+        txt.setTypeface(bold); txt.setTextSize(14 * dp);
+        left(c, "Cronómetro", xx + rr + 12 * dp, cy, ORANGE);
+        txt.setTypeface(light); txt.setTextSize(36 * dp);
+        right(c, l.clock(), a.right, cy, ORANGE);
+    }
+
+    boolean recButtons() {
+        Hub.Live l = Hub.live;
+        return l != null && "rec".equals(l.kind);
+    }
+
+    void drawRec(Canvas c, RectF a, long now) {
+        float rr = 23 * dp, L = a.left;
+        float cy = a.top + 26 * dp;
+        Hub.Live l = Hub.live;
+        fill.setColor(0xFF4A1210);
+        c.drawCircle(L + rr, cy, rr, fill);
+        Icons.mic(c, L + rr, cy, 24 * dp, RED);
+        float x = L + rr * 2 + 12 * dp;
+        txt.setTypeface(bold); txt.setTextSize(14 * dp);
+        left(c, "Grabando", x, cy - 9 * dp, RED);
+        drawWave(c, x, cy + 11 * dp, 14 * dp, RED, true, 12, now);
+        txt.setTypeface(light); txt.setTextSize(36 * dp);
+        right(c, recTime(), a.right, cy, RED);
+        if (recButtons()) {
+            float by = a.top + 80 * dp, bx = a.left;
+            if (l.a1 != null) bx += pillLeft(c, bx, by, l.a1t.isEmpty() ? "Pausar" : l.a1t, 0xFF3A3A3C, WHITE, "l1") + 8 * dp;
+            if (l.a2 != null) bx += pillLeft(c, bx, by, l.a2t.isEmpty() ? "Detener" : l.a2t, 0xFF3A3A3C, WHITE, "l2") + 8 * dp;
+            pillLeft(c, bx, by, "Abrir grabadora", RED, WHITE, "lOpen");
         }
     }
 
-    void circleBtn(Canvas c, float cx, float cy, float rr, int color, String id) {
+    float pillLeft(Canvas c, float leftX, float cy, String label, int bgc, int fg, String id) {
+        txt.setTypeface(bold); txt.setTextSize(13.5f * dp);
+        float w = txt.measureText(label) + 28 * dp;
+        return pill(c, leftX + w, cy, label, bgc, fg, id);
+    }
+
+    void drawNav(Canvas c, RectF a) {
+        Hub.Live l = Hub.live;
+        if (l == null) return;
+        float y0 = a.top;
+        RectF ar = new RectF(a.left, y0 + 4 * dp, a.left + 60 * dp, y0 + 64 * dp);
+        navArrow(c, ar.centerX(), ar.centerY(), ar.width(), l);
+        float tx = ar.right + 14 * dp, avail = a.right - 34 * dp - tx;
+        txt.setTypeface(bold); txt.setTextSize(28 * dp);
+        left(c, ell(l.title, avail), tx, y0 + 20 * dp, WHITE);
+        txt.setTypeface(regular); txt.setTextSize(14 * dp);
+        left(c, ell(l.text, a.right - tx), tx, y0 + 46 * dp, 0xFFD1D1D6);
+        txt.setTextSize(12.5f * dp);
+        left(c, ell(l.sub, a.right - tx), tx, y0 + 68 * dp, GREEN);
+        appIcon(c, a.right - 13 * dp, y0 + 13 * dp, 26 * dp, l.pkg);
+    }
+
+    void drawLive(Canvas c, RectF a) {
+        Hub.Live l = Hub.live;
+        if (l == null) return;
+        float y0 = a.top;
+        appIcon(c, a.left + 22 * dp, y0 + 24 * dp, 44 * dp, l.pkg);
+        float tx = a.left + 58 * dp, avail = a.right - tx;
+        txt.setTypeface(bold); txt.setTextSize(17 * dp);
+        left(c, ell(l.title, avail), tx, y0 + 14 * dp, WHITE);
+        txt.setTypeface(regular); txt.setTextSize(13.5f * dp);
+        left(c, ell(l.text, avail), tx, y0 + 36 * dp, 0xFFD1D1D6);
+        if (l.prog >= 0 && l.max > 0) {
+            float py = y0 + 66 * dp;
+            fill.setColor(0xFF3A3A3C);
+            c.drawRoundRect(new RectF(a.left, py - 3 * dp, a.right, py + 3 * dp), 3 * dp, 3 * dp, fill);
+            fill.setColor(GREEN);
+            c.drawRoundRect(new RectF(a.left, py - 3 * dp, a.left + (a.width()) * Math.min(1f, l.prog / (float) l.max), py + 3 * dp), 3 * dp, 3 * dp, fill);
+        } else if (!l.sub.isEmpty()) {
+            txt.setTextSize(12.5f * dp);
+            left(c, ell(l.sub, avail), tx, y0 + 58 * dp, GRAY);
+        }
+    }
+
+    void drawNotiPreview(Canvas c, RectF a) {
+        Hub.Noti n = noti;
+        if (n == null) return;
+        float cy = a.centerY();
+        notiAvatar(c, a.left + 22 * dp, cy, 44 * dp, n);
+        float tx = a.left + 56 * dp, avail = a.right - tx;
+        txt.setTypeface(bold); txt.setTextSize(16 * dp);
+        left(c, ell(n.title.isEmpty() ? n.app : n.title, avail), tx, cy - 9 * dp, WHITE);
+        txt.setTypeface(regular); txt.setTextSize(13 * dp);
+        left(c, ell(n.app + " · Toca para leer", avail), tx, cy + 12 * dp, GRAY);
+    }
+
+    float notiFullH(float fullW) {
+        Hub.Noti n = noti;
+        if (n == null) return 120 * dp;
+        StaticLayout sl = notiLayout(n, fullW - 36 * dp);
+        return 44 * dp + 8 * dp + sl.getHeight() + 14 * dp + 40 * dp;
+    }
+
+    StaticLayout notiLayout(Hub.Noti n, float w) {
+        TextPaint tp = new TextPaint(Paint.ANTI_ALIAS_FLAG);
+        tp.setTextSize(14.5f * dp);
+        tp.setColor(0xFFE5E5EA);
+        return StaticLayout.Builder.obtain(n.text, 0, n.text.length(), tp, (int) Math.max(10, w))
+                .setMaxLines(6).setEllipsize(TextUtils.TruncateAt.END).setAlignment(Layout.Alignment.ALIGN_NORMAL).build();
+    }
+
+    void drawNotiFull(Canvas c, RectF a) {
+        Hub.Noti n = noti;
+        if (n == null) return;
+        float y0 = a.top;
+        notiAvatar(c, a.left + 20 * dp, y0 + 20 * dp, 40 * dp, n);
+        float tx = a.left + 52 * dp;
+        txt.setTypeface(bold); txt.setTextSize(16 * dp);
+        left(c, ell(n.title.isEmpty() ? n.app : n.title, a.right - tx), tx, y0 + 11 * dp, WHITE);
+        txt.setTypeface(regular); txt.setTextSize(12 * dp);
+        left(c, ell(n.app, a.right - tx), tx, y0 + 30 * dp, GRAY);
+        StaticLayout sl = notiLayout(n, a.width());
+        c.save();
+        c.translate(a.left, y0 + 52 * dp);
+        sl.draw(c);
+        c.restore();
+        float by = y0 + 52 * dp + sl.getHeight() + 14 * dp + 20 * dp;
+        float half = (a.width() - 10 * dp) / 2;
+        btnRect(c, new RectF(a.left, by - 20 * dp, a.left + half, by + 20 * dp), WHITE, "Abrir", 0xFF000000, "nOpen");
+        btnRect(c, new RectF(a.right - half, by - 20 * dp, a.right, by + 20 * dp), 0xFF3A3A3C, "Borrar", 0xFFFF453A, "nDel");
+    }
+
+    void drawTorch(Canvas c, RectF r, long now) {
+        float cx = r.centerX(), top = r.top + head();
+        float t = Math.min(1, (now - transAt) / 600f);
+        // arco de intensidad
+        RectF arc = new RectF(cx - 46 * dp, top, cx + 46 * dp, top + 92 * dp);
+        border.setStrokeCap(Paint.Cap.ROUND);
+        border.setStrokeWidth(6 * dp);
+        border.setColor(0xFF3A3A3C);
+        c.drawArc(arc, 200, 140, false, border);
+        border.setColor(WHITE);
+        c.drawArc(arc, 200, 140 * t, false, border);
+        border.setStrokeCap(Paint.Cap.BUTT);
+        // brillo
+        float ly = top + 74 * dp;
+        fill.setShader(new RadialGradient(cx, ly - 16 * dp, 60 * dp, new int[]{0x99FFF3B0, 0x00FFF3B0}, null, Shader.TileMode.CLAMP));
+        c.drawCircle(cx, ly - 16 * dp, 60 * dp * t, fill);
+        fill.setShader(null);
+        Icons.torch(c, cx, ly, 54 * dp, WHITE);
+        txt.setTypeface(bold); txt.setTextSize(12 * dp);
+        txt.setTextAlign(Paint.Align.CENTER);
+        txt.setColor(GRAY);
+        c.drawText("Linterna", cx, r.bottom - 14 * dp, txt);
+        txt.setTextAlign(Paint.Align.LEFT);
+    }
+
+    void drawWallet(Canvas c, RectF a, long now) {
+        float y0 = a.top, t = Math.min(1, (now - transAt) / 500f);
+        // dos tarjetas
+        RectF c1 = new RectF(a.left, y0 + 6 * dp, a.left + 76 * dp, y0 + 54 * dp);
+        RectF c2 = new RectF(c1.left + 14 * dp, c1.top + 14 * dp, c1.right + 14 * dp, c1.bottom + 14 * dp);
+        fill.setShader(new LinearGradient(c1.left, c1.top, c1.right, c1.bottom, 0xFF1F3A93, 0xFF0A84FF, Shader.TileMode.CLAMP));
+        c.drawRoundRect(c1, 8 * dp, 8 * dp, fill);
+        fill.setShader(new LinearGradient(c2.left, c2.top, c2.right, c2.bottom, 0xFF2C2C2E, 0xFF8E7A4C, Shader.TileMode.CLAMP));
+        c.drawRoundRect(c2, 8 * dp, 8 * dp, fill);
+        fill.setShader(null);
+        fill.setColor(0xFFD4B65A);
+        c.drawRoundRect(new RectF(c2.left + 10 * dp, c2.top + 14 * dp, c2.left + 24 * dp, c2.top + 24 * dp), 2 * dp, 2 * dp, fill);
+        // tic o cruz
+        float cx = a.right - 26 * dp, cy = y0 + 36 * dp;
+        fill.setColor(transOk ? GREEN : RED);
+        c.drawCircle(cx, cy, 26 * dp * Math.min(1, t * 1.4f), fill);
+        if (transOk) Icons.check(c, cx, cy, 34 * dp, WHITE, t);
+        else Icons.cross(c, cx, cy, 30 * dp, WHITE);
+        float tx = c2.right + 14 * dp, avail = cx - 34 * dp - tx;
+        txt.setTypeface(bold); txt.setTextSize(17 * dp);
+        left(c, transOk ? "Pagado" : "No se pagó", tx, y0 + 26 * dp, transOk ? GREEN : RED);
+        txt.setTypeface(regular); txt.setTextSize(12.5f * dp);
+        left(c, ell(transText, avail), tx, y0 + 48 * dp, 0xFFD1D1D6);
+    }
+
+    void drawFace(Canvas c, RectF r, long now) {
+        float cx = r.centerX(), cy = r.top + head() + (r.bottom - r.top - head()) / 2 - 4 * dp;
+        float t = (now - faceAt) / 1000f;
+        if (face == 2) {
+            float k = Math.min(1, t / 0.45f);
+            border.setStrokeWidth(3 * dp);
+            border.setColor(GREEN);
+            c.drawArc(new RectF(cx - 30 * dp, cy - 30 * dp, cx + 30 * dp, cy + 30 * dp), -90, 360 * k, false, border);
+            Icons.check(c, cx, cy, 40 * dp, GREEN, Math.max(0, (t - 0.25f) / 0.5f));
+        } else {
+            float s = 64 * dp * (1 + 0.05f * (float) Math.sin(t * 6));
+            Icons.face(c, cx, cy, s, GREEN);
+        }
+    }
+
+    // ------------------------------------------------------------------ piezas de dibujo
+
+    void disc(Canvas c, float cx, float cy, float s, long now) {
+        Hub.Music m = Hub.music;
+        float ang = (m != null && m.playing) ? (now % 4000) / 4000f * 360f : 0;
+        if (m != null && !m.playing) ang = (m.position / 40f) % 360;
+        c.save();
+        c.rotate(ang, cx, cy);
+        RectF d = new RectF(cx - s / 2, cy - s / 2, cx + s / 2, cy + s / 2);
+        if (m != null && m.art != null && !m.art.isRecycled()) {
+            circleBitmap(c, d, m.art);
+        } else {
+            fill.setColor(0xFF1C1C1E);
+            c.drawOval(d, fill);
+            border.setStrokeWidth(Math.max(1, s * 0.02f));
+            border.setColor(0xFF3A3A3C);
+            c.drawCircle(cx, cy, s * 0.36f, border);
+            c.drawCircle(cx, cy, s * 0.26f, border);
+            fill.setShader(new LinearGradient(cx - s * 0.18f, cy - s * 0.18f, cx + s * 0.18f, cy + s * 0.18f, 0xFFFF375F, PURPLE, Shader.TileMode.CLAMP));
+            c.drawCircle(cx, cy, s * 0.18f, fill);
+            fill.setShader(null);
+        }
+        fill.setColor(0xFF000000);
+        c.drawCircle(cx, cy, s * 0.07f, fill);
+        c.restore();
+    }
+
+    void ring(Canvas c, float cx, float cy, float s, int pct, int col) {
+        border.setStrokeWidth(s * 0.14f);
+        border.setColor(0xFF3A3A3C);
+        float r = s / 2 - s * 0.07f;
+        c.drawCircle(cx, cy, r, border);
+        border.setColor(col);
+        border.setStrokeCap(Paint.Cap.ROUND);
+        c.drawArc(new RectF(cx - r, cy - r, cx + r, cy + r), -90, 360f * Math.max(0, Math.min(100, pct)) / 100f, false, border);
+        border.setStrokeCap(Paint.Cap.BUTT);
+    }
+
+    void drawWave(Canvas c, float x, float cy, float h, int color, boolean on, int n, long now) {
+        float bw = 2.2f * dp, gap = 1.8f * dp, t = now / 1000f;
+        fill.setColor(on ? color : 0xFF7C7C80);
+        for (int i = 0; i < n; i++) {
+            float ph = 0.5f + 0.5f * (float) Math.sin(t * (6f + (i * 37 % 7)) * (on ? 1f : 0.3f) + i * 1.7f);
+            float env = 0.55f + 0.45f * (float) Math.sin(Math.PI * (i + 0.5f) / n);
+            float hh = on ? h * env * (0.25f + 0.75f * ph) : h * env * (0.15f + 0.3f * ph);
+            float bx = x + i * (bw + gap);
+            c.drawRoundRect(new RectF(bx, cy - hh / 2, bx + bw, cy + hh / 2), bw / 2, bw / 2, fill);
+        }
+    }
+
+    void navArrow(Canvas c, float cx, float cy, float s, Hub.Live l) {
+        if (l.big != null && !l.big.isRecycled()) {
+            c.drawBitmap(l.big, null, new RectF(cx - s / 2, cy - s / 2, cx + s / 2, cy + s / 2), bmp);
+        } else {
+            Icons.arrow(c, cx, cy, s, WHITE);
+        }
+    }
+
+    void appIcon(Canvas c, float cx, float cy, float s, String pkg) {
+        Bitmap b = Hub.appIcon(getContext(), pkg);
+        RectF d = new RectF(cx - s / 2, cy - s / 2, cx + s / 2, cy + s / 2);
+        if (b != null) {
+            c.save();
+            Path pth = new Path();
+            pth.addRoundRect(d, s * 0.24f, s * 0.24f, Path.Direction.CW);
+            c.clipPath(pth);
+            c.drawBitmap(b, null, d, bmp);
+            c.restore();
+        } else {
+            fill.setColor(0xFF3A3A3C);
+            c.drawRoundRect(d, s * 0.24f, s * 0.24f, fill);
+        }
+    }
+
+    void notiAvatar(Canvas c, float cx, float cy, float s, Hub.Noti n) {
+        RectF d = new RectF(cx - s / 2, cy - s / 2, cx + s / 2, cy + s / 2);
+        if (n.pic != null && !n.pic.isRecycled()) {
+            circleBitmap(c, d, n.pic);
+            appIcon(c, d.right - s * 0.16f, d.bottom - s * 0.16f, s * 0.42f, n.pkg);
+        } else {
+            appIcon(c, cx, cy, s, n.pkg);
+        }
+    }
+
+    void artSquare(Canvas c, RectF d, float radius, Bitmap b) {
+        c.save();
+        Path pth = new Path();
+        pth.addRoundRect(d, radius, radius, Path.Direction.CW);
+        c.clipPath(pth);
+        if (b != null && !b.isRecycled()) c.drawBitmap(b, null, d, bmp);
+        else {
+            fill.setShader(new LinearGradient(d.left, d.top, d.right, d.bottom, new int[]{0xFFFF375F, 0xFFFF2D55, PURPLE}, null, Shader.TileMode.CLAMP));
+            c.drawRect(d, fill);
+            fill.setShader(null);
+            Icons.note(c, d.centerX(), d.centerY(), d.width() * 0.6f, WHITE);
+        }
+        c.restore();
+    }
+
+    void circleBitmap(Canvas c, RectF d, Bitmap b) {
+        c.save();
+        Path pth = new Path();
+        pth.addOval(d, Path.Direction.CW);
+        c.clipPath(pth);
+        // recorte cuadrado centrado para que no se deforme
+        int w = b.getWidth(), h = b.getHeight(), m = Math.min(w, h);
+        android.graphics.Rect src = new android.graphics.Rect((w - m) / 2, (h - m) / 2, (w - m) / 2 + m, (h - m) / 2 + m);
+        c.drawBitmap(b, src, d, bmp);
+        c.restore();
+    }
+
+    void initial(Canvas c, RectF d, String who) {
+        fill.setShader(new LinearGradient(d.left, d.top, d.right, d.bottom, 0xFF8E8E93, 0xFF48484A, Shader.TileMode.CLAMP));
+        c.drawOval(d, fill);
+        fill.setShader(null);
+        txt.setTypeface(bold); txt.setTextSize(d.height() * 0.42f);
+        txt.setTextAlign(Paint.Align.CENTER);
+        txt.setColor(WHITE);
+        c.drawText(who == null || who.isEmpty() ? "?" : who.substring(0, 1).toUpperCase(), d.centerX(), d.centerY() + d.height() * 0.15f, txt);
+        txt.setTextAlign(Paint.Align.LEFT);
+    }
+
+    void circleBtn(Canvas c, float cx, float cy, float r, int color, String id) {
         fill.setColor(color);
-        c.drawCircle(cx, cy, rr, fill);
-        btns.add(new Btn(new RectF(cx - rr, cy - rr, cx + rr, cy + rr), id));
+        c.drawCircle(cx, cy, r, fill);
+        btns.add(new Btn(new RectF(cx - r, cy - r, cx + r, cy + r), id));
     }
 
-    void drawCallRinging(Canvas c, RectF r) {
-        Hub.Call call = Hub.call;
-        if (call == null) return;
-        float L = r.left + 15 * dp, cy = r.centerY(), rr = 25 * dp;
-        avatar(c, L + 26 * dp, cy, 52 * dp, call);
-        float gx = r.right - 15 * dp - rr, rxb = gx - 2 * rr - 12 * dp;
-        circleBtn(c, rxb, cy, rr, RED, "no");
-        Icons.hang(c, rxb, cy, 24 * dp);
-        circleBtn(c, gx, cy, rr, GREEN, "si");
-        Icons.phone(c, gx, cy, 24 * dp, WHITE);
-        float tx = L + 64 * dp, avail = rxb - rr - 8 * dp - tx;
-        boolean wa = call.pkg.contains("whatsapp") || "WhatsApp".equals(call.app);
-        txt.setTextSize(12 * dp);
-        left(c, ell(wa ? "Llamada de WhatsApp" : call.app, avail), tx, cy - 9 * dp, wa ? GREEN : GRAY);
-        txt.setTextSize(19 * dp);
-        left(c, ell(call.who, avail), tx, cy + 13 * dp, WHITE);
+    /** Botón tipo pastilla alineado a la derecha en x. Devuelve su ancho. */
+    float pill(Canvas c, float rightX, float cy, String label, int bgc, int fg, String id) {
+        txt.setTypeface(bold); txt.setTextSize(13.5f * dp);
+        float w = txt.measureText(label) + 28 * dp;
+        RectF b = new RectF(rightX - w, cy - 19 * dp, rightX, cy + 19 * dp);
+        fill.setColor(bgc);
+        c.drawRoundRect(b, 19 * dp, 19 * dp, fill);
+        txt.setTextAlign(Paint.Align.CENTER);
+        txt.setColor(fg);
+        c.drawText(label, b.centerX(), cy + txt.getTextSize() * 0.35f, txt);
+        txt.setTextAlign(Paint.Align.LEFT);
+        btns.add(new Btn(b, id));
+        return w;
     }
 
-    void drawCallActive(Canvas c, RectF r) {
-        Hub.Call call = Hub.call;
-        if (call == null) return;
-        float L = r.left + 15 * dp, cy = r.centerY(), rr = 25 * dp;
-        avatar(c, L + 26 * dp, cy, 52 * dp, call);
-        float hx = r.right - 15 * dp - rr;
-        circleBtn(c, hx, cy, rr, RED, "no");
-        Icons.hang(c, hx, cy, 24 * dp);
-        float tx = L + 64 * dp, avail = hx - rr - 8 * dp - tx;
-        txt.setTextSize(12 * dp);
-        left(c, fmt(System.currentTimeMillis() - call.start), tx, cy - 9 * dp, GREEN);
-        txt.setTextSize(19 * dp);
-        left(c, ell(call.who, avail), tx, cy + 13 * dp, WHITE);
+    void btnRect(Canvas c, RectF b, int bgc, String label, int fg, String id) {
+        fill.setColor(bgc);
+        c.drawRoundRect(b, b.height() / 2, b.height() / 2, fill);
+        txt.setTypeface(bold); txt.setTextSize(14.5f * dp);
+        txt.setTextAlign(Paint.Align.CENTER);
+        txt.setColor(fg);
+        c.drawText(label, b.centerX(), b.centerY() + txt.getTextSize() * 0.35f, txt);
+        txt.setTextAlign(Paint.Align.LEFT);
+        btns.add(new Btn(b, id));
     }
 
-    void drawTimerBig(Canvas c, RectF r) {
-        Hub.Timer t = Hub.timer;
-        if (t == null) return;
-        float L = r.left + 14 * dp, cy = r.centerY(), rr = 23 * dp;
-        circleBtn(c, L + rr, cy, rr, 0xFF5A3A00, "tpp");
-        if (t.running) Icons.pause(c, L + rr, cy, 22 * dp, ORANGE);
-        else Icons.play(c, L + rr, cy, 22 * dp, ORANGE);
-        float xx = L + rr * 3 + 8 * dp;
-        circleBtn(c, xx, cy, rr, DARK, "tx");
-        Icons.x(c, xx, cy, 20 * dp);
-        txt.setTextSize(14 * dp);
-        left(c, "Temporizador", xx + rr + 12 * dp, cy, ORANGE);
-        txt.setTypeface(Typeface.create("sans-serif-light", Typeface.NORMAL));
-        txt.setTextSize(38 * dp);
-        right(c, fmt(t.remaining() + 999), r.right - 18 * dp, cy, ORANGE);
-        txt.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
-    }
-
-    // ---------- texto
+    // ------------------------------------------------------------------ texto
 
     void left(Canvas c, String s, float x, float cy, int color) {
         txt.setColor(color);
         txt.setTextAlign(Paint.Align.LEFT);
-        c.drawText(s, x, cy + txt.getTextSize() * 0.35f, txt);
+        c.drawText(s == null ? "" : s, x, cy + txt.getTextSize() * 0.35f, txt);
     }
 
     void right(Canvas c, String s, float x, float cy, int color) {
         txt.setColor(color);
         txt.setTextAlign(Paint.Align.RIGHT);
-        c.drawText(s, x, cy + txt.getTextSize() * 0.35f, txt);
+        c.drawText(s == null ? "" : s, x, cy + txt.getTextSize() * 0.35f, txt);
         txt.setTextAlign(Paint.Align.LEFT);
     }
 
     String ell(String s, float w) {
-        if (s == null) return "";
-        if (w <= 0) return "";
+        if (s == null || w <= 0) return "";
         return TextUtils.ellipsize(s, txt, w, TextUtils.TruncateAt.END).toString();
+    }
+
+    static boolean has(String t, String... words) {
+        if (t == null) return false;
+        String l = t.toLowerCase();
+        for (String w : words) if (l.contains(w)) return true;
+        return false;
     }
 
     static String fmt(long ms) {

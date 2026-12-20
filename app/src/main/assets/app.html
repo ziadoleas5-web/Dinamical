@@ -133,7 +133,7 @@ input[type=range]{width:100%;accent-color:#111;height:28px}
     <div class="card" id="featList"></div>
     <div class="card">
       <b style="font-size:15px">Probar animaciones</b>
-      <p class="hint">Hace como si pasara de verdad, para ver la isla sin esperar.</p>
+      <p class="hint">Hace como si pasara de verdad, para ver la isla sin esperar. Con el candado y música a la vez, toca el circulito para el reproductor redondo.</p>
       <div class="chips" id="demos"></div>
     </div>
     <div class="card">
@@ -175,7 +175,7 @@ let P={};const readP=()=>{try{P=JSON.parse(AN.perms())}catch(e){P={}}};readP();
 const SWD=()=>P.widthDp||393;
 
 const DEF={active:false,w:112,h:32,cx:-1,top:4,bw:0,bc:'#000000',bar:'#30d158',bgOp:35,callMode:'isla',
-  feat:{musica:true,llamadas:true,bluetooth:true,carga:true,sonido:true,noche:true,bloqueo:true,temporizador:true}};
+  feat:{musica:true,llamadas:true,bluetooth:true,carga:true,sonido:true,noche:true,bloqueo:true,temporizador:true,notis:true,linterna:true,grabar:true,envivo:true,alarma:true,cara:false,bateria:true,wallet:true,horizontal:true}};
 let S;
 try{const o=JSON.parse(AN.getSettings()||'{}');S=Object.assign(JSON.parse(JSON.stringify(DEF)),o);S.feat=Object.assign({},DEF.feat,o.feat||{});}catch(e){S=JSON.parse(JSON.stringify(DEF))}
 const save=()=>AN.saveSettings(JSON.stringify(S));
@@ -255,7 +255,7 @@ window.goBack=()=>{if($('#sheet').classList.contains('on')){$('#sheet').classLis
 /* ---------- CASA ---------- */
 const PERMS=[
  ['acc','✨','Accesibilidad','Lo que dibuja la isla encima de todo, también al bloquear. Busca Dynamical en «Aplicaciones descargadas» y actívalo.',true],
- ['bt','🎧','Bluetooth','Para decir el nombre de lo que se conecta.'],
+ ['bt','🎧','Bluetooth y auriculares','Para el nombre de lo que se conecta y la batería de tus AirPods. Android lo llama «ubicación», pero solo se usa para los auriculares.'],
  ['bat','🔋','Batería sin restricciones','Que MIUI no la cierre nunca.'],
  ['auto','🚀','Inicio automático','Activa Dynamical en la lista.',false,true],
  ['popup','🪟','Ventanas emergentes en segundo plano','Permiso extra de Xiaomi. Ponlo en «Permitir».',false,true],
@@ -280,7 +280,7 @@ function renderCasa(){
   if(!P.acc)top=`<div class="card warn"><b>La isla está apagada</b><p class="hint">Android apagó el permiso de Accesibilidad. Actívalo otra vez para que vuelva.</p><button class="big" data-p="acc">Activar Accesibilidad</button></div>`;
   else top=`<div class="card alive" style="margin-top:6px"><span class="mons">${doodle(7).replace('width="80" height="96"','width="64" height="77"')}</span><div><span class="dot"></span><span class="lil">Encendida</span><b>¡Tu isla está viva!</b><span class="lil">Vigilando todo encima de tus apps</span></div></div>`;
   if(P.acc&&!P.notif)top+=`<div class="card warn"><b>Falta el acceso a notificaciones</b><p class="hint">Sin él no salen la música, las llamadas ni el temporizador.</p><button class="big" data-p="notif">Permitir</button></div>`;
-  const F={musica:['🎵','Música','music'],llamadas:['📞','Llamadas','call'],bluetooth:['🎧','Bluetooth','bt'],carga:['⚡','Carga','charge'],sonido:['🔔','Ring / No ring','ring'],noche:['🌙','SHHH / BZZ','dndOn'],bloqueo:['🔒','Candado','lock'],temporizador:['⏱','Temporizador','timer']};
+  const F={musica:['🎵','Música','music'],llamadas:['📞','Llamadas','call'],notis:['💬','Mensajes','noti'],bluetooth:['🎧','Auriculares','buds'],carga:['⚡','Carga','charge'],bateria:['🪫','Batería baja','batlow'],sonido:['🔔','Ring / No ring','ring'],noche:['🌙','SHHH / BZZ','dndOn'],bloqueo:['🔒','Candado','lock'],linterna:['🔦','Linterna','torch'],grabar:['🎙','Grabando','rec'],envivo:['🗺','Maps y en vivo','nav'],temporizador:['⏱','Temporizador','timer'],alarma:['⏰','Alarma','alarm'],wallet:['💳','Pagos','wallet'],cara:['🙂','Cara','face']};
   el.innerHTML=top+`<h2 style="font-size:19px;margin-top:18px">Lo que hace tu isla</h2><p class="sub">Toca uno para verlo en la isla.</p>
    <div class="chips">${Object.entries(F).filter(([k])=>S.feat[k]).map(([k,v])=>`<button class="chip" data-d="${v[2]}"><i>${v[0]}</i>${v[1]}</button>`).join('')}</div>`;
   el.querySelectorAll('[data-p]').forEach(b=>b.onclick=()=>AN.openPerm(b.dataset.p));
@@ -326,10 +326,10 @@ function renderAjustes(){
   $('#callHelp').innerHTML=S.callMode==='isla'?`<p class="hint">Android no deja que otra app borre el aviso de llamada. Para que solo salga en la isla, quita las «notificaciones flotantes» de estas dos apps:</p><button class="big sec" data-n="com.whatsapp">WhatsApp</button><button class="big sec" data-n="com.android.incallui">Llamadas del teléfono</button>`
     :S.callMode==='sistema'?`<p class="hint">La isla no mostrará llamadas.</p>`:`<p class="hint">Saldrán en la isla y en el aviso normal.</p>`;
   $$('#callHelp [data-n]').forEach(b=>b.onclick=()=>AN.openNotif(b.dataset.n));
-  const names={musica:'🎵 Música',llamadas:'📞 Llamadas',bluetooth:'🎧 Bluetooth',carga:'⚡ Carga',sonido:'🔔 Ring / No ring',noche:'🌙 Modo nocturno',bloqueo:'🔒 Candado al bloquear',temporizador:'⏱ Temporizador'};
+  const names={musica:'🎵 Música y audios de WhatsApp',llamadas:'📞 Llamadas',notis:'💬 Mensajes y notificaciones',bluetooth:'🎧 Bluetooth y batería de auriculares',carga:'⚡ Carga',bateria:'🪫 Batería baja (20, 10, 5 y 2 %)',sonido:'🔔 Ring / No ring',noche:'🌙 Modo nocturno',bloqueo:'🔒 Candado al bloquear',cara:'🙂 Cara al desbloquear (si usas desbloqueo facial)',linterna:'🔦 Linterna',grabar:'🎙 Grabando audio',envivo:'🗺 Google Maps, Uber, partidos, cronómetro',temporizador:'⏱ Temporizador',alarma:'⏰ Alarma',wallet:'💳 Pagos con Google Wallet',horizontal:'📺 Esconder en horizontal (vídeos, juegos)'};
   $('#featList').innerHTML='<b style="font-size:15px">Qué sale en la isla</b>'+Object.keys(names).map(k=>`<div class="row"><span>${names[k]}</span><button class="sw ${S.feat[k]?'on':''}" data-f="${k}"></button></div>`).join('');
   $$('#featList [data-f]').forEach(b=>b.onclick=()=>{S.feat[b.dataset.f]=!S.feat[b.dataset.f];save();renderAjustes()});
-  const D=[['🎵','Música','music'],['⏯','Pausar','pause'],['📞','Llamada','call'],['🔔','Ring','ring'],['🔕','No ring','noring'],['🌙','SHHH','dndOn'],['☀️','BZZ','dndOff'],['🎧','Bluetooth','bt'],['⚡','Carga','charge'],['⏱','10 s','timer'],['🔒','Candado','lock'],['🧹','Quitar todo','clear']];
+  const D=[['🎵','Música','music'],['⏯','Pausar','pause'],['🟢','Audio WhatsApp','wa'],['📞','Llamada','call'],['💬','Mensaje','noti'],['🎧','AirPods 90%','buds'],['🔴','AirPods 10%','budsLow'],['🔷','Otro Bluetooth','bt'],['⚡','Carga','charge'],['🪫','Batería 19%','batlow'],['🔔','Ring','ring'],['🔕','No ring','noring'],['🌙','SHHH','dndOn'],['☀️','BZZ','dndOff'],['🔦','Linterna','torch'],['🎙','Grabando','rec'],['🗺','Google Maps','nav'],['⚽','Partido','score'],['🚗','Viaje','ride'],['⏱','Temporizador','timer'],['⏲','Cronómetro','stopwatch'],['⏰','Alarma','alarm'],['💳','Pago bien','wallet'],['❌','Pago mal','walletFail'],['🙂','Cara','face'],['🔒','Candado','lock'],['🧹','Quitar todo','clear']];
   $('#demos').innerHTML=D.map(d=>`<button class="chip" data-d="${d[2]}"><i>${d[0]}</i>${d[1]}</button>`).join('');
   $$('#demos [data-d]').forEach(b=>b.onclick=()=>{if(!P.acc){toast('Activa primero la Accesibilidad');return}AN.demo(b.dataset.d)});
 }
