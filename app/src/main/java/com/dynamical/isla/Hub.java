@@ -23,6 +23,7 @@ public class Hub {
         public boolean playing, whatsapp, musicApp;
         public long duration, position, updateTime;
         public float speed = 1f;
+        public long pausedAt; // cuándo se pausó (0 = sonando)
         public MediaController ctl; // null = demostración
 
         public long now() {
@@ -61,9 +62,11 @@ public class Hub {
         public PendingIntent open, a1, a2;
         public String a1t = "", a2t = "";
         public long expire; // 0 = no caduca
+        public long acc;    // tiempo guardado al pausar el cronómetro propio
 
         /** Texto de tiempo: cronómetro si lo hay; si no, el texto que manda la app. */
         public String clock() {
+            if (!hasChrono && acc > 0) return IslandView.fmt(acc);
             if (hasChrono) {
                 long ms = countDown ? chrono - System.currentTimeMillis() : System.currentTimeMillis() - chrono;
                 return IslandView.fmt(Math.max(0, ms) + (countDown ? 999 : 0));
@@ -124,6 +127,10 @@ public class Hub {
 
     public static void musicStarted() {
         main.post(() -> { IslandView v = view(); if (v != null) v.peek("music", 5000); });
+    }
+
+    public static void unhide(String type) {
+        main.post(() -> { IslandView v = view(); if (v != null) { v.unhide(type); v.refresh(); } });
     }
 
     public static void liveStarted(String which) {

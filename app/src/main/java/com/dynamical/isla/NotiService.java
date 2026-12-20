@@ -146,7 +146,10 @@ public class NotiService extends NotificationListenerService {
         m.position = Math.max(0, s.getPosition());
         m.updateTime = s.getLastPositionUpdateTime() > 0 ? s.getLastPositionUpdateTime() : SystemClock.elapsedRealtime();
         m.speed = s.getPlaybackSpeed() == 0 ? 1f : s.getPlaybackSpeed();
-        boolean fresh = m.playing && (!m.title.equals(lastTitle) || Hub.music == null);
+        Hub.Music prev = Hub.music;
+        boolean fresh = m.playing && (!m.title.equals(lastTitle) || prev == null);
+        if (!m.playing) m.pausedAt = prev != null && !prev.playing && prev.pausedAt > 0 ? prev.pausedAt : System.currentTimeMillis();
+        if (m.playing && prev != null && !prev.playing) Hub.unhide("music"); // vuelve a sonar: vuelve a la isla
         lastTitle = m.title;
         Hub.music = m;
         Hub.changed();

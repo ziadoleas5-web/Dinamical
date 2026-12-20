@@ -281,7 +281,9 @@ function renderCasa(){
   else top=`<div class="card alive" style="margin-top:6px"><span class="mons">${doodle(7).replace('width="80" height="96"','width="64" height="77"')}</span><div><span class="dot"></span><span class="lil">Encendida</span><b>¡Tu isla está viva!</b><span class="lil">Vigilando todo encima de tus apps</span></div></div>`;
   if(P.acc&&!P.notif)top+=`<div class="card warn"><b>Falta el acceso a notificaciones</b><p class="hint">Sin él no salen la música, las llamadas ni el temporizador.</p><button class="big" data-p="notif">Permitir</button></div>`;
   const F={musica:['🎵','Música','music'],llamadas:['📞','Llamadas','call'],notis:['💬','Mensajes','noti'],bluetooth:['🎧','Auriculares','buds'],carga:['⚡','Carga','charge'],bateria:['🪫','Batería baja','batlow'],sonido:['🔔','Ring / No ring','ring'],noche:['🌙','SHHH / BZZ','dndOn'],bloqueo:['🔒','Candado','lock'],linterna:['🔦','Linterna','torch'],grabar:['🎙','Grabando','rec'],envivo:['🗺','Maps y en vivo','nav'],temporizador:['⏱','Temporizador','timer'],alarma:['⏰','Alarma','alarm'],wallet:['💳','Pagos','wallet'],cara2:['🙂','Cara','face']};
-  el.innerHTML=top+`<h2 style="font-size:19px;margin-top:18px">Lo que hace tu isla</h2><p class="sub">Toca uno para verlo en la isla.</p>
+  el.innerHTML=top+`<h2 style="font-size:19px;margin-top:18px">Reloj</h2><p class="sub">También: mantén pulsada la isla.</p>
+   <div class="chips"><button class="chip" data-d="pick0"><i>⏱</i>Temporizador</button><button class="chip" data-d="pick1"><i>⏲</i>Cronómetro</button><button class="chip" data-d="pick2"><i>⏰</i>Despertador</button></div>
+   <h2 style="font-size:19px;margin-top:18px">Lo que hace tu isla</h2><p class="sub">Toca uno para verlo en la isla.</p>
    <div class="chips">${Object.entries(F).filter(([k])=>S.feat[k]).map(([k,v])=>`<button class="chip" data-d="${v[2]}"><i>${v[0]}</i>${v[1]}</button>`).join('')}</div>`;
   el.querySelectorAll('[data-p]').forEach(b=>b.onclick=()=>AN.openPerm(b.dataset.p));
   el.querySelectorAll('[data-d]').forEach(b=>b.onclick=()=>AN.demo(b.dataset.d));

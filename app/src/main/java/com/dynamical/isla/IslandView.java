@@ -77,6 +77,12 @@ public class IslandView extends View {
     int winX, winY, winW, winH;
     final int[] loc = new int[2];
     Runnable pendingTap;
+    boolean picking, rulerDrag, longDone;
+    int pickMode;                 // 0 temporizador, 1 cronómetro, 2 alarma
+    int pickMin = 15, alarmMin = -1;
+    float dragStartVal;
+    final RectF ruler = new RectF();
+    final Runnable longPress = () -> { longDone = true; openPicker(pickMode); };
 
     final Paint bg = new Paint(Paint.ANTI_ALIAS_FLAG), border = new Paint(Paint.ANTI_ALIAS_FLAG),
             dash = new Paint(Paint.ANTI_ALIAS_FLAG), fill = new Paint(Paint.ANTI_ALIAS_FLAG),
@@ -140,28 +146,44 @@ public class IslandView extends View {
         return l != null && p.fLive && !"rec".equals(l.kind) && !"screen".equals(l.kind);
     }
 
+    final java.util.Set<String> hidden = new java.util.HashSet<>();
+    String front;   // lo que pusiste delante deslizando a la izquierda
+
+    boolean musicVisible() {
+        Hub.Music m = Hub.music;
+        return m != null && p.fMusic && (m.playing || m.pausedAt == 0 || System.currentTimeMillis() - m.pausedAt < 10_000);
+    }
+
+    /** Actividades que hay ahora, en orden de importancia (sin las que quitaste). */
+    java.util.List<String> present() {
+        java.util.List<String> l = new java.util.ArrayList<>();
+        if (recOn()) l.add("rec");
+        if (liveOn()) l.add("live");
+        if (Hub.timer != null && p.fTimer) l.add("timer");
+        if (musicVisible()) l.add("music");
+        if (Hub.appAudio != null && p.fMusic) l.add("app");
+        l.removeAll(hidden);
+        if (front != null && l.remove(front)) l.add(0, front);
+        return l;
+    }
+
     String primary() {
         if (showCall()) return "call";
         if (Hub.locked && p.fLock) return "lock";
-        if (recOn()) return "rec";
-        if (liveOn()) return "live";
-        if (Hub.timer != null && p.fTimer) return "timer";
-        if (Hub.music != null && p.fMusic) return "music";
-        if (Hub.appAudio != null && p.fMusic) return "app";
-        return null;
+        java.util.List<String> l = present();
+        return l.isEmpty() ? null : l.get(0);
     }
 
+    public void unhide(String type) { hidden.remove(type); }
+
     String second(String pr) {
-        if ("lock".equals(pr) && Hub.music != null && p.fMusic) return "music";
-        String[] order = {"rec", "live", "timer", "music"};
-        for (String o : order) {
-            if (o.equals(pr)) continue;
-            if ("rec".equals(o) && recOn()) return o;
-            if ("live".equals(o) && liveOn()) return o;
-            if ("timer".equals(o) && Hub.timer != null && p.fTimer) return o;
-            if ("music".equals(o) && Hub.music != null && p.fMusic) return o;
+        if ("lock".equals(pr) && musicVisible()) return "music";
+        if ("call".equals(pr) || "lock".equals(pr)) {
+            java.util.List<String> l = present();
+            return l.isEmpty() ? null : l.get(0);
         }
-        return null;
+        java.util.List<String> l = present();
+        return l.size() > 1 ? l.get(1) : null;
     }
 
     String compactKey(String pr) {
@@ -196,6 +218,7 @@ public class IslandView extends View {
         secondary = null;
         big = true;
         if (landscape) { big = false; key = ringing() ? "landCall" : "land"; return; }
+        if (picking) { key = "pick"; return; }
         if (face == 1) { key = "face"; return; }
         if (face == 2) { key = "faceok"; return; }
         if (trans != null) {
@@ -250,6 +273,7 @@ public class IslandView extends View {
             case "nf": return new float[]{full, head() + notiFullH(full), 38 * dp};
             case "t:wallet": return new float[]{full, head() + 96 * dp, 40 * dp};
             case "t:buds": case "t:bt": return new float[]{full, head() + 56 * dp, 40 * dp};
+            case "pick": return new float[]{full, head() + 186 * dp, 42 * dp};
             case "t:recSaved": return new float[]{full, head() + 104 * dp, 40 * dp};
             case "scx": return new float[]{full, head() + 60 * dp, 40 * dp};
         }
@@ -334,6 +358,7 @@ public class IslandView extends View {
 
     /** Se pone grande unos segundos y luego vuelve a pequeño. */
     public void peek(String what, int ms) {
+        if (what != null) hidden.remove(what);
         if (p == null || !p.active || ringing() || alarmOn() || trans != null || noti != null) return;
         if (expanded != null && !autoOpen) return; // el usuario lo abrió: no molestar
         expanded = what;
@@ -378,7 +403,22 @@ public class IslandView extends View {
         return true;
     }
 
+    public void openPicker(int mode) {
+        if (p == null || !p.active) return;
+        picking = true;
+        pickMode = mode;
+        if (alarmMin < 0) {
+            java.util.Calendar cal = java.util.Calendar.getInstance();
+            alarmMin = ((cal.get(java.util.Calendar.HOUR_OF_DAY) * 60 + cal.get(java.util.Calendar.MINUTE) + 60) / 5 * 5) % 1440;
+        }
+        expanded = null;
+        noti = null;
+        performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+        refresh();
+    }
+
     public void collapse() {
+        if (picking) { picking = false; refresh(); return; }
         boolean ch = false;
         if (notiFull || noti != null) { noti = null; notiFull = false; ch = true; }
         if (expanded != null) { expanded = null; autoOpen = false; ch = true; }
@@ -482,6 +522,9 @@ public class IslandView extends View {
                 peek("live", 5000);
                 break;
             }
+            case "pick0": openPicker(0); break;
+            case "pick1": openPicker(1); break;
+            case "pick2": openPicker(2); break;
             case "screen": {
                 Hub.Live l = new Hub.Live();
                 l.kind = "screen"; l.key = "demo"; l.pkg = "com.miui.screenrecorder"; l.title = "Grabación de pantalla";
@@ -555,6 +598,7 @@ public class IslandView extends View {
                     m.position = m.now();
                     m.updateTime = SystemClock.elapsedRealtime();
                     m.playing = !m.playing;
+                    m.pausedAt = m.playing ? 0 : System.currentTimeMillis();
                     break;
                 case "next":
                 case "prev":
@@ -591,7 +635,18 @@ public class IslandView extends View {
                     Hub.timer = null;
                     expanded = null;
                     break;
+                case "pm0": pickMode = 0; break;
+                case "pm1": pickMode = 1; break;
+                case "pm2": pickMode = 2; break;
+                case "pCancel": picking = false; break;
+                case "pGo": startOwn(); break;
                 case "l1":
+                    if (lv != null && "own".equals(lv.key)) {
+                        long nowMs = System.currentTimeMillis();
+                        if (lv.hasChrono) { lv.acc = nowMs - lv.chrono; lv.hasChrono = false; lv.a1t = "Seguir"; }
+                        else { lv.chrono = nowMs - lv.acc; lv.hasChrono = true; lv.a1t = "Pausar"; }
+                        break;
+                    }
                     if (lv != null) send(lv.a1);
                     if (lv != null && lv.a1 == null && "clock".equals(lv.kind) && lv.hasChrono) {
                         // demostración: pausar/seguir
@@ -599,6 +654,7 @@ public class IslandView extends View {
                     }
                     break;
                 case "l2":
+                    if (lv != null && "own".equals(lv.key)) { Hub.live = null; expanded = null; break; }
                     if (lv != null) send(lv.a2);
                     break;
                 case "lOpen":
@@ -736,11 +792,20 @@ public class IslandView extends View {
                 if (!ringing() && !alarmOn()) collapse();
                 return true;
             case MotionEvent.ACTION_DOWN:
-                downX = x; downY = y; moved = false;
+                downX = x; downY = y; moved = false; longDone = false; rulerDrag = false;
                 dragCx = cxPx(); dragTop = p.top * dp;
+                if (picking && ruler.contains(x, y)) { rulerDrag = true; dragStartVal = pickMode == 2 ? alarmMin : pickMin; return true; }
+                if (!edit && !big && !"land".equals(key) && !"landCall".equals(key)) postDelayed(longPress, 450);
                 return true;
             case MotionEvent.ACTION_MOVE:
-                if (Math.abs(x - downX) + Math.abs(y - downY) > 8 * dp) moved = true;
+                if (Math.abs(x - downX) + Math.abs(y - downY) > 8 * dp) { moved = true; removeCallbacks(longPress); }
+                if (rulerDrag) {
+                    float steps = (downX - x) / (9 * dp);
+                    if (pickMode == 2) alarmMin = (int) (((Math.round(dragStartVal / 5f + steps) * 5) % 1440 + 1440) % 1440);
+                    else pickMin = Math.max(1, Math.min(180, Math.round(dragStartVal + steps)));
+                    invalidate();
+                    return true;
+                }
                 if (edit && moved && "idle".equals(key)) {
                     float sw = screenW();
                     p.cx = Math.max(aw / 2 + 4 * dp, Math.min(sw - aw / 2 - 4 * dp, dragCx + (x - downX))) / dp;
@@ -750,9 +815,23 @@ public class IslandView extends View {
                 }
                 return true;
             case MotionEvent.ACTION_UP:
+                removeCallbacks(longPress);
+                if (rulerDrag) { rulerDrag = false; if (moved) { haptic(); return true; } }
+                if (longDone) return true;
                 if (edit && moved) { Prefs.savePos(getContext(), p.cx, p.top); return true; }
-                if (!moved) tap(x, y);
-                else if (y - downY > 30 * dp && !big) openBig();   // deslizar hacia abajo = abrir
+                if (!moved) { tap(x, y); return true; }
+                float dx = x - downX, dy = y - downY;
+                if (!big && Math.abs(dx) > 40 * dp && Math.abs(dx) > Math.abs(dy)) {
+                    String pr = primary();
+                    if (dx > 0 && pr != null && !"call".equals(pr) && !"lock".equals(pr)) {
+                        hidden.add(pr);                 // a la derecha: quitar
+                        if (pr.equals(front)) front = null;
+                    } else if (dx < 0 && secondary != null) {
+                        front = secondary;              // a la izquierda: traer el de al lado
+                    }
+                    haptic();
+                    refresh();
+                } else if (dy > 30 * dp && !big) openBig();   // hacia abajo: abrir
                 return true;
         }
         return super.onTouchEvent(e);
@@ -831,9 +910,13 @@ public class IslandView extends View {
         lastNs = ns;
         long now = SystemClock.uptimeMillis();
 
+        Hub.Music mm = Hub.music;
+        if (mm != null && !mm.playing && mm.pausedAt > 0 && System.currentTimeMillis() - mm.pausedAt >= 10_000
+                && ("mc".equals(key) || "music".equals(secondary))) post(this::refresh);
         Hub.Timer tm = Hub.timer;
         if (tm != null && tm.running && tm.remaining() <= 0) {
             Hub.timer = null;
+            if ("own".equals(tm.key)) ringNow();
             post(() -> flash("tiempo", null, 3000));
         }
 
@@ -1013,6 +1096,7 @@ public class IslandView extends View {
             case "t:btOff": return new Part[][]{{icon(s, (c, x, y, z, n) -> Icons.bluetooth(c, x, y, z, false))}, {text("Desconectado", GRAY)}};
             case "t:tiempo": return new Part[][]{{icon(s, (c, x, y, z, n) -> { c.save(); c.rotate(shake(n), x, y); Icons.timer(c, x, y, z, ORANGE); c.restore(); })}, {text("¡Tiempo!", ORANGE)}};
             case "t:recSaved": return new Part[][]{{icon(s, (c, x, y, z, n) -> Icons.mic(c, x, y, z, WHITE))}, {text("Guardada · Escuchar", GREEN)}};
+            case "t:alarmSet": return new Part[][]{{icon(s, (c, x, y, z, n) -> Icons.alarmBell(c, x, y, z, ORANGE, shake(n)))}, {text(transText, ORANGE)}};
             case "t:torchOff": return new Part[][]{{icon(s, (c, x, y, z, n) -> Icons.torch(c, x, y, z, GRAY))}, {text("Apagada", GRAY)}};
             case "mc": {
                 if (m == null) break;
@@ -1112,6 +1196,7 @@ public class IslandView extends View {
         RectF a = area(r);
         switch (key) {
             case "mx": drawMusic(c, a, now); break;
+            case "pick": drawPick(c, a); break;
             case "t:buds": drawBuds(c, a); break;
             case "t:bt": drawBtStrip(c, a); break;
             case "t:recSaved": drawRecSaved(c, a); break;
@@ -1284,7 +1369,7 @@ public class IslandView extends View {
         else Icons.pause(c, L + rr, cy, 22 * dp, WHITE);
         float xx = L + rr * 3 + 10 * dp;
         circleBtn(c, xx, cy, rr, 0xFF3A3A3C, "l2");
-        Icons.lap(c, xx, cy, 24 * dp, WHITE);
+        if ("own".equals(l.key)) Icons.x(c, xx, cy, 20 * dp); else Icons.lap(c, xx, cy, 24 * dp, WHITE);
         txt.setTypeface(bold); txt.setTextSize(40 * dp);
         right(c, l.clock(), a.right, cy, YELLOW);
     }
@@ -1390,6 +1475,112 @@ public class IslandView extends View {
         long ms = t.remaining();
         if (ms >= 60_000) return ((ms + 59_999) / 60_000) + " min";
         return fmt(ms + 999);
+    }
+
+    /** Selector de reloj: pestañas, número grande, regla de rayitas naranja y botones. */
+    void drawPick(Canvas c, RectF a) {
+        String[] tabs = {"Temporizador", "Cronómetro", "Alarma"};
+        float x = a.left, ty = a.top + 14 * dp;
+        txt.setTypeface(bold); txt.setTextSize(13 * dp);
+        for (int i = 0; i < 3; i++) {
+            float w = txt.measureText(tabs[i]) + 24 * dp;
+            RectF b = new RectF(x, ty - 14 * dp, x + w, ty + 14 * dp);
+            fill.setColor(i == pickMode ? ORANGE : 0xFF2C2C2E);
+            c.drawRoundRect(b, 14 * dp, 14 * dp, fill);
+            txt.setTextAlign(Paint.Align.CENTER);
+            txt.setColor(i == pickMode ? 0xFF000000 : WHITE);
+            c.drawText(tabs[i], b.centerX(), ty + 4.5f * dp, txt);
+            txt.setTextAlign(Paint.Align.LEFT);
+            btns.add(new Btn(b, "pm" + i));
+            x += w + 6 * dp;
+        }
+        float vy = a.top + 62 * dp;
+        String label, val;
+        if (pickMode == 0) { label = "Iniciar temporizador"; val = pickMin >= 60 ? (pickMin / 60) + ":" + String.format("%02d", pickMin % 60) + ":00" : pickMin + ":00"; }
+        else if (pickMode == 1) { label = "Iniciar cronómetro"; val = "00:00"; }
+        else { label = "Poner alarma"; val = String.format("%d:%02d", alarmMin / 60, alarmMin % 60); }
+        txt.setTypeface(bold); txt.setTextSize(14 * dp);
+        left(c, label, a.left, vy, ORANGE);
+        txt.setTypeface(light); txt.setTextSize(40 * dp);
+        right(c, val, a.right, vy, ORANGE);
+        txt.setTypeface(bold);
+        // regla de rayitas (no en cronómetro)
+        float ry = a.top + 112 * dp;
+        ruler.set(a.left, ry - 24 * dp, a.right, ry + 24 * dp);
+        if (pickMode != 1) {
+            float step = 9 * dp, cx = a.centerX();
+            float value = pickMode == 2 ? alarmMin / 5f : pickMin;
+            border.setStrokeCap(Paint.Cap.ROUND);
+            for (int k = -40; k <= 40; k++) {
+                float lx = cx + k * step;
+                if (lx < a.left || lx > a.right) continue;
+                float v = value + k;
+                boolean major = Math.round(v) % (pickMode == 2 ? 12 : 5) == 0;
+                float h = (major ? 30 : 18) * dp;
+                float fade = 1f - Math.abs(k) / 40f;
+                int alpha = (int) (255 * Math.max(0.15f, fade));
+                border.setColor(k <= 0 ? ((alpha << 24) | 0x00FF9F0A) : ((alpha << 24) | 0x00FFFFFF));
+                border.setStrokeWidth((major ? 2.4f : 1.6f) * dp);
+                c.drawLine(lx, ry - h / 2, lx, ry + h / 2, border);
+            }
+            border.setColor(ORANGE);
+            border.setStrokeWidth(3.2f * dp);
+            c.drawLine(cx, ry - 22 * dp, cx, ry + 22 * dp, border);
+            border.setStrokeCap(Paint.Cap.BUTT);
+        } else {
+            txt.setTypeface(regular); txt.setTextSize(13 * dp);
+            txt.setTextAlign(Paint.Align.CENTER);
+            txt.setColor(GRAY);
+            c.drawText("Cuenta hacia arriba hasta que lo pares", a.centerX(), ry + 4 * dp, txt);
+            txt.setTextAlign(Paint.Align.LEFT);
+            txt.setTypeface(bold);
+        }
+        float by = a.bottom - 20 * dp, half = (a.width() - 10 * dp) / 2;
+        btnRect(c, new RectF(a.left, by - 20 * dp, a.left + half, by + 20 * dp), 0xFF3A3A3C, "Cancelar", WHITE, "pCancel");
+        btnRect(c, new RectF(a.right - half, by - 20 * dp, a.right, by + 20 * dp), ORANGE, pickMode == 2 ? "Poner" : "Iniciar", 0xFF000000, "pGo");
+    }
+
+    void startOwn() {
+        long now = System.currentTimeMillis();
+        if (pickMode == 0) {
+            Hub.Timer t = new Hub.Timer();
+            t.key = "own";
+            t.total = pickMin * 60_000L;
+            t.end = now + t.total;
+            Hub.timer = t;
+            picking = false;
+            peek("timer", 3000);
+        } else if (pickMode == 1) {
+            Hub.Live l = new Hub.Live();
+            l.kind = "clock"; l.key = "own"; l.pkg = getContext().getPackageName(); l.title = "Cronómetro";
+            l.hasChrono = true; l.chrono = now; l.a1t = "Pausar";
+            Hub.live = l;
+            picking = false;
+            peek("live", 3000);
+        } else {
+            Intent i = new Intent(AlarmClock.ACTION_SET_ALARM);
+            i.putExtra(AlarmClock.EXTRA_HOUR, alarmMin / 60);
+            i.putExtra(AlarmClock.EXTRA_MINUTES, alarmMin % 60);
+            i.putExtra(AlarmClock.EXTRA_MESSAGE, "Dynamical");
+            i.putExtra(AlarmClock.EXTRA_SKIP_UI, true);
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            try { getContext().startActivity(i); } catch (Exception ignored) { }
+            picking = false;
+            flash("alarmSet", String.format("%d:%02d", alarmMin / 60, alarmMin % 60), 2600);
+        }
+    }
+
+    /** Sonido y vibración cuando acaba tu temporizador. */
+    void ringNow() {
+        try {
+            android.media.Ringtone r = android.media.RingtoneManager.getRingtone(getContext(),
+                    android.media.RingtoneManager.getDefaultUri(android.media.RingtoneManager.TYPE_ALARM));
+            if (r != null) { r.play(); postDelayed(r::stop, 6000); }
+        } catch (Exception ignored) { }
+        try {
+            android.os.Vibrator v = (android.os.Vibrator) getContext().getSystemService(Context.VIBRATOR_SERVICE);
+            if (v != null) v.vibrate(android.os.VibrationEffect.createWaveform(new long[]{0, 400, 250, 400, 250, 600}, -1));
+        } catch (Exception ignored) { }
     }
 
     void drawNav(Canvas c, RectF a) {
