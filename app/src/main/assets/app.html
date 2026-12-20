@@ -1,0 +1,356 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Dynamical</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
+html,body{height:100%;overflow:hidden;background:#fff}
+body{font-family:Roboto,"Segoe UI",Helvetica,Arial,sans-serif;color:#111;user-select:none;-webkit-user-select:none}
+button{font:inherit;cursor:pointer;border:none;background:none;color:inherit}
+#bg{position:fixed;inset:0;opacity:.13;pointer-events:none;overflow:hidden}
+#bg .dd{position:absolute}
+#head{position:fixed;top:12px;left:14px;right:14px;height:54px;border-radius:18px;background:#111;color:#fff;display:flex;align-items:center;justify-content:space-between;padding:0 16px;z-index:2;box-shadow:0 6px 18px rgba(0,0,0,.15)}
+#head .nm{font-weight:900;font-size:20px;letter-spacing:.3px}
+#pages{position:fixed;top:76px;bottom:74px;left:0;right:0;overflow-y:auto;padding:6px 18px 24px}
+.page{display:none}.page.on{display:block}
+#tabbar{position:fixed;bottom:0;left:0;right:0;height:74px;border-top:1px solid #eee;background:#fff;display:flex;justify-content:space-around;align-items:center;padding-bottom:6px;z-index:3}
+.tb{display:flex;flex-direction:column;align-items:center;gap:3px;font-size:11px;color:#a3a3a8;width:96px;padding-top:6px}
+.tb svg{width:26px;height:26px}
+.tb.on{color:#111;font-weight:700}
+.tb.on svg{animation:hop .4s cubic-bezier(.3,1.8,.5,1)}
+@keyframes hop{40%{transform:translateY(-6px) scale(1.1)}}
+.tb.mid .bub{width:48px;height:48px;border-radius:50%;background:#f1f1f3;display:flex;align-items:center;justify-content:center;margin-top:-12px}
+.tb.mid.on .bub{background:#111;color:#fff}
+h2{font-size:23px;margin:10px 0 4px}
+.sub{color:#66666b;font-size:13.5px;line-height:1.4}
+.card{background:rgba(245,245,247,.94);border-radius:18px;padding:14px;margin-top:12px}
+.add{display:flex;flex-direction:column;align-items:center;gap:18px;margin-top:60px}
+.add .t{font-weight:900;font-size:22px;text-align:center}
+.plus{width:128px;height:128px;border-radius:50%;border:4px solid #111;background:#fff;display:flex;align-items:center;justify-content:center;transition:transform .15s;box-shadow:5px 5px 0 #111}
+.plus:active{transform:translate(3px,3px) scale(.96);box-shadow:2px 2px 0 #111}
+.plus svg{width:60px;height:60px}
+.perm{display:flex;align-items:center;gap:12px;padding:12px 0;border-bottom:1px solid #e6e6ea}
+.perm:last-child{border-bottom:none}
+.perm .pi{width:38px;height:38px;border-radius:12px;background:#111;color:#fff;display:flex;align-items:center;justify-content:center;flex:none;font-size:18px}
+.perm .pt{flex:1;font-size:14px;font-weight:800}
+.perm .pt small{display:block;font-weight:400;color:#66666b;font-size:12px;margin-top:2px;line-height:1.3}
+.pbtn{background:#111;color:#fff;border-radius:999px;padding:8px 14px;font-size:12.5px;font-weight:800;flex:none}
+.pbtn.ok{background:#30d158}
+.must{font-size:10px;background:#ff3b30;color:#fff;border-radius:6px;padding:1px 5px;margin-left:4px;vertical-align:middle}
+.big{display:block;width:100%;background:#111;color:#fff;border-radius:16px;padding:15px;font-weight:900;font-size:15px;margin-top:14px;text-align:center}
+.big.sec{background:#fff;color:#111;border:2.5px solid #111}
+.big:disabled{opacity:.3}
+.row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:11px 0;font-size:14.5px}
+.row+.row{border-top:1px solid #e6e6ea}
+.sw{width:48px;height:29px;border-radius:999px;background:#d1d1d6;position:relative;flex:none;transition:background .2s}
+.sw::after{content:"";position:absolute;top:3px;left:3px;width:23px;height:23px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.3);transition:left .2s}
+.sw.on{background:#30d158}.sw.on::after{left:22px}
+input[type=range]{width:100%;accent-color:#111;height:28px}
+.lbl{display:flex;justify-content:space-between;font-size:13.5px;font-weight:800;margin-top:12px}
+.lbl span{color:#66666b;font-weight:600}
+.sws{display:flex;gap:10px;flex-wrap:wrap;margin-top:8px;align-items:center}
+.sws button{width:32px;height:32px;border-radius:50%;box-shadow:inset 0 0 0 1px rgba(0,0,0,.18)}
+.sws button.on{outline:3px solid #111;outline-offset:2px}
+.sws input{width:36px;height:36px;border:none;background:none;padding:0}
+.seg{display:flex;background:#e6e6ea;border-radius:12px;padding:3px;margin-top:8px}
+.seg button{flex:1;padding:9px 4px;border-radius:10px;font-size:12.5px;font-weight:800;color:#555}
+.seg button.on{background:#fff;color:#111;box-shadow:0 1px 3px rgba(0,0,0,.12)}
+.hint{font-size:12.5px;color:#66666b;margin-top:8px;line-height:1.45}
+.alive{background:#111!important;color:#fff;display:flex;align-items:center;gap:12px}
+.alive .mons{flex:none;animation:wob 1.6s ease-in-out infinite;transform-origin:50% 90%}
+@keyframes wob{25%{transform:rotate(-8deg)}75%{transform:rotate(8deg)}}
+.alive b{font-size:20px;display:block}
+.alive .lil{font-size:12.5px;opacity:.75}
+.dot{display:inline-block;width:11px;height:11px;border-radius:50%;background:#30d158;box-shadow:0 0 0 4px rgba(48,209,88,.25);margin-right:7px;vertical-align:middle}
+.warn{background:#fff!important;border:2.5px solid #ff3b30}
+.warn b{color:#ff3b30}
+.chips{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:10px}
+.chip{border-radius:16px;padding:13px 12px;font-weight:900;font-size:13.5px;display:flex;align-items:center;gap:8px;border:2.5px solid #111;background:#fff;box-shadow:3px 3px 0 #111;transition:transform .12s;text-align:left}
+.chip:active{transform:translate(2px,2px);box-shadow:1px 1px 0 #111}
+.chip i{font-style:normal;font-size:20px;display:inline-block;animation:wob 2s ease-in-out infinite}
+.chip:nth-child(2n) i{animation-delay:-.7s}.chip:nth-child(3n) i{animation-delay:-1.2s}
+#sheet{position:fixed;inset:0;background:rgba(0,0,0,.45);display:none;align-items:flex-end;z-index:30}
+#sheet.on{display:flex}
+#sheet .in{background:#fff;width:100%;border-radius:26px 26px 0 0;padding:24px 20px 28px;animation:up .35s cubic-bezier(.2,.9,.3,1)}
+@keyframes up{from{transform:translateY(100%)}}
+#toast{position:fixed;left:50%;bottom:90px;transform:translateX(-50%);background:#111;color:#fff;padding:10px 16px;border-radius:14px;font-size:13px;font-weight:700;opacity:0;transition:opacity .25s;pointer-events:none;z-index:40;white-space:nowrap}
+#splash{position:fixed;inset:0;background:#fff;z-index:60;overflow:hidden}
+#splash .dd{position:absolute;transform:scale(0) rotate(var(--r));animation:pop .32s cubic-bezier(.3,1.6,.5,1) forwards;animation-delay:var(--d)}
+@keyframes pop{to{transform:scale(var(--s)) rotate(var(--r))}}
+#splash .lg{position:absolute;left:50%;top:50%;width:156px;height:156px;margin:-78px 0 0 -78px;border-radius:42px;background:#fff;box-shadow:0 0 0 10px #fff,0 20px 50px rgba(0,0,0,.25);display:flex;flex-direction:column;gap:6px;align-items:center;justify-content:center;transform:scale(0);animation:lgin .6s cubic-bezier(.3,1.5,.5,1) .55s forwards;z-index:3}
+#splash .lg b{font-size:17px;font-weight:900}
+@keyframes lgin{to{transform:scale(1)}}
+#splash.out{animation:fade .45s ease forwards}
+@keyframes fade{to{opacity:0;transform:scale(1.08)}}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}#splash .dd,#splash .lg{transform:none}}
+</style>
+</head>
+<body>
+<div id="bg"></div>
+<div id="head"><span id="hdLogo"></span><span class="nm">Dynamical</span></div>
+
+<div id="pages">
+  <div class="page on" id="pg-casa"></div>
+
+  <div class="page" id="pg-pers">
+    <h2>Personalizar</h2>
+    <p class="sub" id="persSub">Arrastra la isla de verdad con el dedo para moverla (tiene un borde naranja mientras estás aquí). Con las barras cambias el tamaño.</p>
+    <div class="card">
+      <div class="lbl">Ancho <span id="vW"></span></div><input type="range" id="rW" min="50" max="260">
+      <div class="lbl">Alto <span id="vH"></span></div><input type="range" id="rH" min="20" max="60">
+      <div class="lbl">Altura en la pantalla <span id="vT"></span></div><input type="range" id="rT" min="0" max="120">
+      <div class="lbl">Posición a los lados <span id="vX"></span></div><input type="range" id="rX" min="40" max="360">
+      <button class="big sec" id="btnCenter">Centrar sobre la cámara</button>
+    </div>
+    <div class="card">
+      <div class="lbl" style="margin-top:0">Borde <span id="vB"></span></div><input type="range" id="rB" min="0" max="5">
+      <div class="lbl" style="margin-top:14px">Color del borde</div>
+      <div class="sws" id="swBorder"></div>
+    </div>
+    <div class="card">
+      <div class="lbl" style="margin-top:0">Color de las barras de música</div>
+      <div class="sws" id="swBar"></div>
+    </div>
+    <div class="card">
+      <div class="lbl" style="margin-top:0">Fondo de la app</div>
+      <p class="hint">Pon cualquier foto de tu galería de fondo.</p>
+      <label class="big sec" style="cursor:pointer">Elegir fondo<input type="file" id="bgFile" accept="image/*" hidden></label>
+      <div class="lbl">Transparencia <span id="vO"></span></div><input type="range" id="rO" min="10" max="100">
+      <button class="big sec" id="bgClear">Volver a los monstruitos</button>
+    </div>
+    <button class="big" id="btnSavePers">Guardar</button>
+  </div>
+
+  <div class="page" id="pg-ajus">
+    <h2>Ajustes</h2>
+    <div class="card">
+      <div class="lbl" style="margin-top:0">Las llamadas (WhatsApp y normales) salen en…</div>
+      <div class="seg" id="segCall"><button data-v="isla">Solo isla</button><button data-v="ambos">Las dos</button><button data-v="sistema">Solo sistema</button></div>
+      <div id="callHelp"></div>
+    </div>
+    <div class="card" id="featList"></div>
+    <div class="card">
+      <b style="font-size:15px">Probar animaciones</b>
+      <p class="hint">Hace como si pasara de verdad, para ver la isla sin esperar.</p>
+      <div class="chips" id="demos"></div>
+    </div>
+    <div class="card">
+      <b style="font-size:15px">Xiaomi / Redmi: que no se cierre</b>
+      <p class="hint">Revisa estas tres cosas. Además, en Recientes mantén pulsada Dynamical y toca el candado.</p>
+      <button class="big sec" data-perm="auto">Inicio automático</button>
+      <button class="big sec" data-perm="bat">Batería sin restricciones</button>
+      <button class="big sec" data-perm="popup">Ventanas emergentes en segundo plano</button>
+    </div>
+    <button class="big sec" id="btnReset" style="margin-top:18px">Empezar de cero</button>
+  </div>
+</div>
+
+<div id="tabbar">
+  <button class="tb on" data-t="casa"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>Casa</button>
+  <button class="tb mid" data-t="pers"><span class="bub"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h15M15 4l4 4-4 4"/><path d="M20 16H5M9 12l-4 4 4 4"/></svg></span>Personalizar</button>
+  <button class="tb" data-t="ajus"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>Ajustes</button>
+</div>
+
+<div id="sheet"><div class="in" id="sheetIn"></div></div>
+<div id="toast"></div>
+<div id="splash"></div>
+
+<script>
+{
+const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
+
+/* ---------- puente con Android (o de mentira si se abre en el navegador) ---------- */
+const mockP={acc:false,notif:false,bt:false,bat:false,auto:false,popup:false,xiaomi:true,widthDp:393};
+const AN=window.Android||{
+  getSettings(){try{return localStorage.getItem('dynS')||'{}'}catch(e){return'{}'}},
+  saveSettings(j){try{localStorage.setItem('dynS',j)}catch(e){}},
+  perms(){return JSON.stringify(mockP)},
+  openPerm(n){mockP[n]=true;setTimeout(()=>window.onAppResume(),400)},
+  openNotif(){toast('Se abrirían los ajustes de notificaciones')},
+  setEdit(){}, demo(w){toast('Demostración: '+w)}
+};
+let P={};const readP=()=>{try{P=JSON.parse(AN.perms())}catch(e){P={}}};readP();
+const SWD=()=>P.widthDp||393;
+
+const DEF={active:false,w:112,h:32,cx:-1,top:4,bw:0,bc:'#000000',bar:'#30d158',bgOp:35,callMode:'isla',
+  feat:{musica:true,llamadas:true,bluetooth:true,carga:true,sonido:true,noche:true,bloqueo:true,temporizador:true}};
+let S;
+try{const o=JSON.parse(AN.getSettings()||'{}');S=Object.assign(JSON.parse(JSON.stringify(DEF)),o);S.feat=Object.assign({},DEF.feat,o.feat||{});}catch(e){S=JSON.parse(JSON.stringify(DEF))}
+const save=()=>AN.saveSettings(JSON.stringify(S));
+
+let onb=null; try{onb=localStorage.getItem('dynOnb')}catch(e){}
+const setOnb=v=>{onb=v;try{v?localStorage.setItem('dynOnb',v):localStorage.removeItem('dynOnb')}catch(e){}};
+
+function toast(t){const e=$('#toast');e.textContent=t;e.style.opacity=1;clearTimeout(toast.t);toast.t=setTimeout(()=>e.style.opacity=0,1800)}
+
+/* ---------- logo y monstruitos ---------- */
+const logo=(sz,col='#000')=>`<svg width="${sz}" height="${sz*0.62}" viewBox="0 0 100 62"><rect x="7" y="7" width="86" height="48" rx="24" fill="none" stroke="${col}" stroke-width="13"/><circle cx="66" cy="31" r="7" fill="${col}"/></svg>`;
+function rnd(seed){return()=>{seed=(seed*16807)%2147483647;return(seed-1)/2147483646}}
+function doodle(seed){
+  const R=rnd(seed*97+13),k='stroke="#111" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"';
+  const w=46+R()*18,h=50+R()*22,x=(80-w)/2,y=12+(70-h)/2,rx=4+R()*16,j=()=>(R()-.5)*5;
+  let s=`<svg width="80" height="96" viewBox="0 0 80 96" fill="none">`;
+  s+=`<path d="M${x+rx} ${y+j()} L${x+w-rx} ${y+j()} Q${x+w} ${y} ${x+w+j()} ${y+rx} L${x+w+j()} ${y+h-rx} Q${x+w} ${y+h} ${x+w-rx} ${y+h+j()} L${x+rx} ${y+h+j()} Q${x} ${y+h} ${x+j()} ${y+h-rx} L${x+j()} ${y+rx} Q${x} ${y} ${x+rx} ${y}Z" fill="#fff" ${k}/>`;
+  if(R()<.7)s+=`<path d="M${x+w*.3} ${y+h} v${6+R()*8} M${x+w*.7} ${y+h} v${6+R()*8}" ${k}/>`;
+  const top=R();
+  if(top<.3)s+=`<path d="M${x+w*.3} ${y} l-4 -9 M${x+w*.7} ${y} l4 -9" ${k}/>`;
+  else if(top<.5)s+=`<path d="M${x+w*.2} ${y} l3 -7 l3 7 l3 -7 l3 7" ${k}/>`;
+  const cx=x+w/2,ey=y+h*.33,e=R();
+  if(e<.45)s+=`<circle cx="${cx}" cy="${ey}" r="${8+R()*4}" fill="#fff" ${k}/><circle cx="${cx+(R()-.5)*5}" cy="${ey+(R()-.5)*4}" r="3" fill="#111"/>`;
+  else if(e<.75)s+=`<circle cx="${cx-9}" cy="${ey}" r="2.8" fill="#111"/><circle cx="${cx+9}" cy="${ey}" r="2.8" fill="#111"/>`;
+  else s+=`<path d="M${cx-13} ${ey-4} l7 7 m0 -7 l-7 7 M${cx+6} ${ey-4} l7 7 m0 -7 l-7 7" ${k}/>`;
+  const my=y+h*.66,m=R(),mw=w*.32;
+  if(m<.4)s+=`<path d="M${cx-mw} ${my-3} Q${cx} ${my+13} ${cx+mw} ${my-3} Z" fill="#fff" ${k}/><path d="M${cx-mw*.45} ${my} v4 M${cx} ${my+1} v5 M${cx+mw*.45} ${my} v4" ${k}/>`;
+  else if(m<.7)s+=`<path d="M${cx-mw} ${my} q${mw/2} 6 ${mw} 0 q${mw/2} 6 ${mw} 0" ${k}/>`;
+  else s+=`<path d="M${cx-mw} ${my-2} h${mw*2} l-3 7 l-3 -7 l-3 7 l-3 -7" ${k}/>`;
+  const d=R();
+  if(d<.3)s+=`<path d="M${x+5} ${y+h-12} l5 5 m0 -5 l-5 5" ${k}/>`;
+  else if(d<.48)s+=`<path d="M${x+w-2} ${y-2} c4 -6 12 -2 6 5 l-6 6 l-6 -6 c-6 -7 2 -11 6 -5z" fill="#e0242f" stroke="#111" stroke-width="2.4"/>`;
+  if(d>.85)s+=`<path d="M${x+w+2} ${y+6} h12 a6 6 0 0 1 6 6 v6 a6 6 0 0 1 -6 6 h-8 l-4 5 v-5" fill="#fff" ${k}/><path d="M${x+w+10} ${y+13} c1.5 -2.5 5 -1 3 1.5 l-3 3 l-3 -3 c-2 -2.5 1.5 -4 3 -1.5z" fill="#e0242f"/>`;
+  else if(d>.7)s+=`<path d="M${x-4} ${y-4} v10 m-5 -5 h10" ${k}/>`;
+  return s+'</svg>';
+}
+function grid(el,anim){
+  const W=innerWidth,H=innerHeight,cols=Math.ceil(W/72),cw=W/cols,rows=Math.ceil(H/80)+1,rh=H/(rows-1);
+  const cells=[];for(let r=0;r<rows;r++)for(let c=0;c<cols;c++)cells.push([r,c]);
+  if(anim)cells.sort(()=>Math.random()-.5);
+  return cells.map(([r,c],i)=>{const x=c*cw+(r%2?cw*.25:-cw*.05)-6,y=r*rh-24;
+    return anim?`<div class="dd" style="left:${x}px;top:${y}px;--r:${((Math.random()-.5)*24).toFixed(0)}deg;--s:${(.85+Math.random()*.35).toFixed(2)};--d:${i*20}ms">${doodle(i+Math.floor(Math.random()*999))}</div>`
+               :`<div class="dd" style="left:${x}px;top:${y}px;transform:rotate(${(i*37%24)-12}deg) scale(.95)">${doodle(300+i)}</div>`}).join('');
+}
+function playSplash(){
+  const sp=$('#splash');sp.innerHTML=grid(sp,true)+`<div class="lg">${logo(110)}<b>Dynamical</b></div>`;
+  setTimeout(()=>sp.classList.add('out'),2500);setTimeout(()=>sp.style.display='none',2950);
+}
+
+/* ---------- fondo ---------- */
+function applyBg(){const el=$('#bg');let img=null;try{img=localStorage.getItem('dynBg')}catch(e){}
+  if(img){el.innerHTML='';el.style.background=`center/cover no-repeat url(${img})`;el.style.opacity=S.bgOp/100}
+  else{el.style.background='';el.style.opacity=.13;el.innerHTML=grid(el,false)}
+  $('#rO').value=S.bgOp;$('#vO').textContent=S.bgOp+'%';$('#rO').disabled=!img}
+$('#bgFile').onchange=e=>{const f=e.target.files[0];if(!f)return;const im=new Image();im.onload=()=>{
+  const k=Math.min(1,1000/Math.max(im.width,im.height)),c=document.createElement('canvas');c.width=im.width*k;c.height=im.height*k;c.getContext('2d').drawImage(im,0,0,c.width,c.height);
+  try{localStorage.setItem('dynBg',c.toDataURL('image/jpeg',.82))}catch(err){toast('No se pudo guardar el fondo')}
+  applyBg();toast('Fondo cambiado');URL.revokeObjectURL(im.src)};im.src=URL.createObjectURL(f);e.target.value=''};
+$('#rO').oninput=e=>{S.bgOp=+e.target.value;save();$('#vO').textContent=S.bgOp+'%';$('#bg').style.opacity=S.bgOp/100};
+$('#bgClear').onclick=()=>{try{localStorage.removeItem('dynBg')}catch(e){}applyBg()};
+
+/* ---------- pestañas ---------- */
+let tab='casa',poll=null;
+function setTab(t){
+  tab=t;$$('.tb').forEach(b=>b.classList.toggle('on',b.dataset.t===t));
+  $$('.page').forEach(p=>p.classList.toggle('on',p.id==='pg-'+t));
+  $('#pages').scrollTop=0;
+  AN.setEdit(t==='pers'&&S.active);
+  clearInterval(poll);
+  if(t==='pers'){syncPers();poll=setInterval(pullPos,700)}
+  if(t==='ajus')renderAjustes();
+  renderCasa();
+}
+$$('.tb').forEach(b=>b.onclick=()=>{if(onb==='perm'){toast('Primero termina los permisos');return}setTab(b.dataset.t)});
+window.goBack=()=>{if($('#sheet').classList.contains('on')){$('#sheet').classList.remove('on');return true}if(tab!=='casa'){setTab('casa');return true}return false};
+
+/* ---------- CASA ---------- */
+const PERMS=[
+ ['acc','✨','Accesibilidad','Lo que dibuja la isla encima de todo, también al bloquear. Busca Dynamical en «Aplicaciones descargadas» y actívalo.',true],
+ ['bt','🎧','Bluetooth','Para decir el nombre de lo que se conecta.'],
+ ['bat','🔋','Batería sin restricciones','Que MIUI no la cierre nunca.'],
+ ['auto','🚀','Inicio automático','Activa Dynamical en la lista.',false,true],
+ ['popup','🪟','Ventanas emergentes en segundo plano','Permiso extra de Xiaomi. Ponlo en «Permitir».',false,true],
+];
+function renderCasa(){
+  const el=$('#pg-casa');
+  if(onb==='perm'){
+    const list=PERMS.filter(p=>!p[5]||P.xiaomi);
+    el.innerHTML=`<h2>Permisos</h2><p class="sub">Toca cada uno, actívalo y vuelve aquí. Solo el primero es obligatorio.</p>
+    <div class="card">${list.map(p=>`<div class="perm"><div class="pi">${p[1]}</div><div class="pt">${p[2]}${p[4]?'<span class="must">obligatorio</span>':''}<small>${p[3]}</small></div><button class="pbtn ${P[p[0]]?'ok':''}" data-p="${p[0]}">${P[p[0]]?'✓ Listo':'Activar'}</button></div>`).join('')}</div>
+    <button class="big" id="permNext" ${P.acc?'':'disabled'}>Siguiente</button>`;
+    el.querySelectorAll('[data-p]').forEach(b=>b.onclick=()=>AN.openPerm(b.dataset.p));
+    $('#permNext').onclick=()=>{S.active=true;save();setOnb('pers');setTab('pers');toast('Ahora coloca tu isla')};
+    return;
+  }
+  if(!S.active){
+    el.innerHTML=`<div class="add"><div class="t">Añadir tu isla dinámica</div><button class="plus" id="btnAdd"><svg viewBox="0 0 24 24" stroke="#111" stroke-width="2.6" stroke-linecap="round"><path d="M12 4v16M4 12h16"/></svg></button><p class="sub" style="text-align:center;max-width:250px">Toca el ＋ para empezar. Te pedirá permisos y luego la personalizas.</p></div>`;
+    $('#btnAdd').onclick=()=>{setOnb('perm');renderCasa()};
+    return;
+  }
+  let top='';
+  if(!P.acc)top=`<div class="card warn"><b>La isla está apagada</b><p class="hint">Android apagó el permiso de Accesibilidad. Actívalo otra vez para que vuelva.</p><button class="big" data-p="acc">Activar Accesibilidad</button></div>`;
+  else top=`<div class="card alive" style="margin-top:6px"><span class="mons">${doodle(7).replace('width="80" height="96"','width="64" height="77"')}</span><div><span class="dot"></span><span class="lil">Encendida</span><b>¡Tu isla está viva!</b><span class="lil">Vigilando todo encima de tus apps</span></div></div>`;
+  if(P.acc&&!P.notif)top+=`<div class="card warn"><b>Falta el acceso a notificaciones</b><p class="hint">Sin él no salen la música, las llamadas ni el temporizador.</p><button class="big" data-p="notif">Permitir</button></div>`;
+  const F={musica:['🎵','Música','music'],llamadas:['📞','Llamadas','call'],bluetooth:['🎧','Bluetooth','bt'],carga:['⚡','Carga','charge'],sonido:['🔔','Ring / No ring','ring'],noche:['🌙','SHHH / BZZ','dndOn'],bloqueo:['🔒','Candado','lock'],temporizador:['⏱','Temporizador','timer']};
+  el.innerHTML=top+`<h2 style="font-size:19px;margin-top:18px">Lo que hace tu isla</h2><p class="sub">Toca uno para verlo en la isla.</p>
+   <div class="chips">${Object.entries(F).filter(([k])=>S.feat[k]).map(([k,v])=>`<button class="chip" data-d="${v[2]}"><i>${v[0]}</i>${v[1]}</button>`).join('')}</div>`;
+  el.querySelectorAll('[data-p]').forEach(b=>b.onclick=()=>AN.openPerm(b.dataset.p));
+  el.querySelectorAll('[data-d]').forEach(b=>b.onclick=()=>AN.demo(b.dataset.d));
+}
+
+/* ---------- PERSONALIZAR ---------- */
+const BCOL=['#000000','#ffffff','#30d158','#0a84ff','#bf5af2','#ff375f','#ff9f0a','#ffd60a'];
+const BARCOL=['#30d158','#0a84ff','#bf5af2','#ff375f','#ff9f0a','#ffffff'];
+function swatches(id,list,key){
+  const el=$(id);
+  el.innerHTML=list.map(c=>`<button style="background:${c}" data-c="${c}" class="${S[key]===c?'on':''}"></button>`).join('')+`<input type="color" value="${S[key]}">`;
+  el.querySelectorAll('button').forEach(b=>b.onclick=()=>{S[key]=b.dataset.c;if(key==='bc'&&S.bw===0)S.bw=2;save();syncPers()});
+  el.querySelector('input').onchange=e=>{S[key]=e.target.value;if(key==='bc'&&S.bw===0)S.bw=2;save();syncPers()};
+}
+function curCx(){return S.cx<0?Math.round(SWD()/2):S.cx}
+function syncPers(sw=true){
+  $('#rX').max=SWD()-30;
+  $('#rW').value=S.w;$('#rH').value=S.h;$('#rT').value=S.top;$('#rB').value=S.bw;$('#rX').value=curCx();
+  $('#vW').textContent=S.w+' dp';$('#vH').textContent=S.h+' dp';$('#vT').textContent=S.top+' dp';$('#vX').textContent=S.cx<0?'centro':S.cx+' dp';$('#vB').textContent=S.bw?S.bw+' dp':'sin borde';
+  if(sw){swatches('#swBorder',BCOL,'bc');swatches('#swBar',BARCOL,'bar')}
+  $('#btnSavePers').textContent=onb==='pers'?'Guardar y seguir':'Guardar';
+  $('#persSub').style.display=S.active?'block':'none';
+}
+function pullPos(){try{const o=JSON.parse(AN.getSettings());if(o.cx!==undefined&&(o.cx!==S.cx||o.top!==S.top)){S.cx=o.cx;S.top=o.top;syncPers(false)}}catch(e){}}
+[['#rW','w'],['#rH','h'],['#rT','top'],['#rB','bw'],['#rX','cx']].forEach(([id,k])=>$(id).oninput=e=>{S[k]=+e.target.value;save();syncPers(false)});
+$('#btnCenter').onclick=()=>{S.cx=-1;S.top=Math.max(0,Math.round(15-S.h/2));save();syncPers(false);toast('Centrada')};
+$('#btnSavePers').onclick=()=>{
+  pullPos();save();
+  if(onb==='pers'){setOnb('notif');showNotifSheet()}else toast('Guardado ✓');
+};
+function showNotifSheet(){
+  $('#sheetIn').innerHTML=`<div style="font-size:36px">🔔</div><h2>Acceso a notificaciones</h2><p class="sub">Para ver la música, las llamadas de WhatsApp y el temporizador en la isla, Dynamical tiene que leer las notificaciones. Busca Dynamical en la lista y actívalo.</p><button class="big" id="nOk">Permitir</button><button class="big sec" id="nLater">Ahora no</button>`;
+  $('#sheet').classList.add('on');
+  $('#nOk').onclick=()=>AN.openPerm('notif');
+  $('#nLater').onclick=finishOnb;
+}
+function finishOnb(){$('#sheet').classList.remove('on');setOnb(null);setTab('casa');toast('¡Isla activada!')}
+
+/* ---------- AJUSTES ---------- */
+function renderAjustes(){
+  $$('#segCall button').forEach(b=>{b.classList.toggle('on',b.dataset.v===S.callMode);b.onclick=()=>{S.callMode=b.dataset.v;save();renderAjustes()}});
+  $('#callHelp').innerHTML=S.callMode==='isla'?`<p class="hint">Android no deja que otra app borre el aviso de llamada. Para que solo salga en la isla, quita las «notificaciones flotantes» de estas dos apps:</p><button class="big sec" data-n="com.whatsapp">WhatsApp</button><button class="big sec" data-n="com.android.incallui">Llamadas del teléfono</button>`
+    :S.callMode==='sistema'?`<p class="hint">La isla no mostrará llamadas.</p>`:`<p class="hint">Saldrán en la isla y en el aviso normal.</p>`;
+  $$('#callHelp [data-n]').forEach(b=>b.onclick=()=>AN.openNotif(b.dataset.n));
+  const names={musica:'🎵 Música',llamadas:'📞 Llamadas',bluetooth:'🎧 Bluetooth',carga:'⚡ Carga',sonido:'🔔 Ring / No ring',noche:'🌙 Modo nocturno',bloqueo:'🔒 Candado al bloquear',temporizador:'⏱ Temporizador'};
+  $('#featList').innerHTML='<b style="font-size:15px">Qué sale en la isla</b>'+Object.keys(names).map(k=>`<div class="row"><span>${names[k]}</span><button class="sw ${S.feat[k]?'on':''}" data-f="${k}"></button></div>`).join('');
+  $$('#featList [data-f]').forEach(b=>b.onclick=()=>{S.feat[b.dataset.f]=!S.feat[b.dataset.f];save();renderAjustes()});
+  const D=[['🎵','Música','music'],['⏯','Pausar','pause'],['📞','Llamada','call'],['🔔','Ring','ring'],['🔕','No ring','noring'],['🌙','SHHH','dndOn'],['☀️','BZZ','dndOff'],['🎧','Bluetooth','bt'],['⚡','Carga','charge'],['⏱','10 s','timer'],['🔒','Candado','lock'],['🧹','Quitar todo','clear']];
+  $('#demos').innerHTML=D.map(d=>`<button class="chip" data-d="${d[2]}"><i>${d[0]}</i>${d[1]}</button>`).join('');
+  $$('#demos [data-d]').forEach(b=>b.onclick=()=>{if(!P.acc){toast('Activa primero la Accesibilidad');return}AN.demo(b.dataset.d)});
+}
+$$('[data-perm]').forEach(b=>b.onclick=()=>AN.openPerm(b.dataset.perm));
+$('#btnReset').onclick=()=>{S=JSON.parse(JSON.stringify(DEF));save();setOnb(null);try{localStorage.removeItem('dynBg')}catch(e){}applyBg();AN.demo('clear');setTab('casa');toast('Todo borrado')};
+
+/* ---------- volver a la app ---------- */
+window.onAppResume=()=>{
+  readP();
+  if(onb==='notif'&&P.notif)finishOnb();
+  renderCasa();
+  if(tab==='pers'){AN.setEdit(S.active);pullPos()}
+};
+
+/* ---------- inicio ---------- */
+$('#hdLogo').innerHTML=logo(46,'#fff');
+applyBg();
+if(onb==='notif')showNotifSheet();
+setTab(onb==='pers'?'pers':'casa');
+playSplash();
+}
+</script>
+</body>
+</html>
